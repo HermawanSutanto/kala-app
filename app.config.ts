@@ -1,0 +1,73 @@
+import type { ExpoConfig, ConfigContext } from 'expo/config';
+
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...config,
+  name: 'Kala',
+  slug: 'kala-app',
+  version: '1.0.0',
+  scheme: 'kala',
+  orientation: 'portrait',
+  icon: './assets/icon.png',
+  userInterfaceStyle: 'automatic',
+  android: {
+    package: 'com.kala.memo',
+    adaptiveIcon: {
+      backgroundColor: '#FCECE9',
+      foregroundImage: './assets/android-icon-foreground.png',
+      backgroundImage: './assets/android-icon-background.png',
+      monochromeImage: './assets/android-icon-monochrome.png',
+    },
+    predictiveBackGestureEnabled: false,
+    permissions: [
+      'android.permission.CAMERA',
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.ACCESS_COARSE_LOCATION',
+      'android.permission.ACCESS_FINE_LOCATION',
+      'android.permission.POST_NOTIFICATIONS',
+    ],
+  },
+  ios: {
+    supportsTablet: false,
+    bundleIdentifier: 'com.kala.memo',
+  },
+  plugins: [
+    'expo-router',
+    'expo-sqlite',
+    'expo-asset',
+    'expo-font',
+    'expo-image',
+    'expo-sharing',
+    [
+      'expo-notifications',
+      {
+        color: '#C85A4B',
+      },
+    ],
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Kala membutuhkan akses galeri untuk memilih foto Daily PAP.',
+        cameraPermission: 'Kala membutuhkan akses kamera untuk mengambil foto Daily PAP.',
+      },
+    ],
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          'Kala menggunakan lokasi secara opsional untuk menandai foto di Peta Kenangan.',
+      },
+    ],
+    [
+      'expo-media-library',
+      {
+        photosPermission: 'Kala membutuhkan izin untuk menyimpan poster kolase ke galeri.',
+        savePhotosPermission: 'Kala membutuhkan izin untuk menyimpan poster kolase ke galeri.',
+      },
+    ],
+  ],
+  experiments: {
+    typedRoutes: true,
+  },
+});

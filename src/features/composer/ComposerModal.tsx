@@ -1,0 +1,599 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import { Camera, ImagePlus, MapPin } from 'lucide-react-native';
+
+import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
+import { GlassSurface } from '@/components/glass/GlassSurface';
+import { FilterChip } from '@/components/ui/FilterChip';
+import { IosSwitch } from '@/components/ui/IosSwitch';
+import { useAppStore } from '@/store/useAppStore';
+import { getSpaceThemePreset } from '@/theme/spaceThemes';
+import { useAppTheme } from '@/theme/useAppTheme';
+import {
+  JAKARTA_PLACES,
+  MAX_CAPTION_LENGTH,
+  SAMPLE_PHOTO_ASSETS,
+  SPECIAL_STICKERS,
+} from '@/utils/constants';
+import { createPapSchema } from '@/utils/validation.schemas';
+import type { PhotoLocation } from '@/types/domain.types';
+
+export function ComposerModal() {
+  const visible = useAppStore((s) => s.composerOpen);
+  const prefillPrompt = useAppStore((s) => s.composerPrefillPrompt);
+  const closeComposer = useAppStore((s) => s.closeComposer);
+  const spaces = useAppStore((s) => s.spaces);
+  const activeSpaceId = useAppStore((s) => s.activeSpaceId);
+  const submitPap = useAppStore((s) => s.submitPap);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const [targetSpaceId, setTargetSpaceId] = useState(activeSpaceId);
+  const [pickedUri, setPickedUri] = useState<string | null>(null);
+  const [sampleKey, setSampleKey] = useState<
+    'coffee' | 'sunset' | 'dinner' | 'lunch' | 'campus' | 'concert'
+  >('coffee');
+  const [caption, setCaption] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState<PhotoLocation | null>(
+    JAKARTA_PLACES[1] ?? null
+  );
+  const [special, setSpecial] = useState(false);
+  const [sticker, setSticker] = useState<string>('✨');
+  const [submitting, setSubmitting] = useState(false);
+  const [locating, setLocating] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setTargetSpaceId(activeSpaceId);
+      setPickedUri(null);
+      setCaption(prefillPrompt ? `Jawab prompt: ${prefillPrompt}` : '');
+      setSpecial(false);
+      setSticker('✨');
+      setSubmitting(false);
+    }
+  }, [visible, activeSpaceId, prefillPrompt]);
+
+  const targetSpace = spaces.find((s) => s.id === targetSpaceId) ?? spaces[0];
+  const targetTheme = getSpaceThemePreset(targetSpace?.themeId ?? 'terracotta');
+  const { colors, fonts } = useAppTheme(targetSpace?.themeId);
+
+  if (!targetSpace) return null;
+
+  const sizeText = targetSpace.hdQuality
+    ? 'HD Original · ~1.4 MB'
+    : 'Kompresi otomatis WebP · ~142 KB';
+
+  const activeSample =
+    SAMPLE_PHOTO_ASSETS.find((s) => s.key === sampleKey) ?? SAMPLE_PHOTO_ASSETS[0]!;
+
+  const handleOpenCamera = async () => {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      showToast('Izin kamera diperlukan untuk mengambil foto PAP');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      quality: 0.9,
+      allowsEditing: true,
+      aspect: [3, 4],
+    });
+    if (!result.canceled && result.assets[0]) {
+      setPickedUri(result.assets[0].uri);
+    }
+  };
+
+  const handlePickGallery = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      showToast('Izin galeri diperlukan untuk memilih foto');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.9,
+      allowsEditing: true,
+      aspect: [3, 4],
+    });
+    if (!result.canceled && result.assets[0]) {
+      setPickedUri(result.assets[0].uri);
+    }
+  };
+
+  const handleUseCurrentGps = async () => {
+    setLocating(true);
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (!perm.granted) {
+        showToast('Izin lokasi ditolak, gunakan pilihan tempat atau Tanpa lokasi');
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      let placeLabel = 'Lokasi Saat Ini';
+      let shortLabel = 'Sekitarmu';
+      try {
+        const rev = await Location.reverseGeocodeAsync({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+        });
+        const first = rev[0];
+        if (first) {
+          const area = first.district || first.subregion || first.city || 'Sekitarmu';
+          const city = first.city || first.region || '';
+          shortLabel = area;
+          placeLabel = city && city !== area ? `${area} · ${city}` : area;
+        }
+      } catch {
+        // Fallback label when offline reverse geocode is unavailable
+      }
+      setSelectedLocation({
+        id: `gps-${Date.now()}`,
+        name: placeLabel,
+        shortName: shortLabel,
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+      });
+      showToast(`Lokasi terdeteksi: ${shortLabel}`);
+    } catch {
+      showToast('Gagal membaca GPS perangkat');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if (submitting) return;
+    const parsed = createPapSchema.safeParse({
+      spaceId: targetSpace.id,
+      caption,
+      special,
+    });
+    if (!parsed.success) {
+      showToast(parsed.error.issues[0]?.message ?? 'Periksa data PAP');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await submitPap({
+        spaceId: targetSpace.id,
+        sourceUri: pickedUri,
+        sampleKey,
+        caption: parsed.data.caption,
+        location: selectedLocation,
+        special: parsed.data.special,
+        sticker,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <GlassModalSheet
+      visible={visible}
+      onClose={closeComposer}
+      title="Kirim Daily PAP"
+      subtitle="Simpan foto harian ke penyimpanan lokal perangkat"
+    >
+      {/* Anti-Salah Kirim Full-Color Space Banner */}
+      <View style={[styles.antiWrongBanner, { backgroundColor: targetTheme.accent }]}>
+        <View style={styles.antiWrongTop}>
+          <Text style={[styles.antiWrongMeta, { fontFamily: fonts.semiBold }]}>
+            Menyimpan ke Space ({targetSpace.type === 'couple' ? 'Mode Couple' : 'Mode Circle'})
+          </Text>
+          <Text style={[styles.antiWrongMeta, { fontFamily: fonts.bold }]}>
+            Anti Salah Kirim
+          </Text>
+        </View>
+        <Text style={[styles.antiWrongSpaceName, { fontFamily: fonts.extraBold }]}>
+          {targetSpace.name}
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.antiWrongPills}
+        >
+          {spaces.map((sp) => {
+            const active = sp.id === targetSpace.id;
+            return (
+              <Pressable
+                key={sp.id}
+                onPress={() => setTargetSpaceId(sp.id)}
+                style={[
+                  styles.awPill,
+                  active && styles.awPillActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.awPillText,
+                    {
+                      color: active ? '#1C1C1E' : '#FFFFFF',
+                      fontFamily: fonts.semiBold,
+                    },
+                  ]}
+                >
+                  {sp.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Camera / Photo Preview */}
+      <View style={styles.previewBox}>
+        <Image
+          source={pickedUri ? { uri: pickedUri } : activeSample.asset}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+        />
+        <View style={styles.sizeBadge}>
+          <Text style={[styles.sizeBadgeText, { fontFamily: fonts.semiBold }]}>
+            {sizeText}
+          </Text>
+        </View>
+        <View style={styles.pickerActions}>
+          <Pressable onPress={handleOpenCamera} style={styles.pickerBtn}>
+            <Camera size={13} color="#1C1C1E" />
+            <Text style={[styles.pickerBtnText, { fontFamily: fonts.bold }]}>Kamera</Text>
+          </Pressable>
+          <Pressable onPress={handlePickGallery} style={styles.pickerBtn}>
+            <ImagePlus size={13} color="#1C1C1E" />
+            <Text style={[styles.pickerBtnText, { fontFamily: fonts.bold }]}>Galeri</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Quick Sample Strip for instant testing */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.sampleStrip}
+      >
+        {SAMPLE_PHOTO_ASSETS.map((item) => {
+          const active = !pickedUri && sampleKey === item.key;
+          return (
+            <Pressable
+              key={item.key}
+              onPress={() => {
+                setPickedUri(null);
+                setSampleKey(item.key);
+              }}
+              style={[
+                styles.sampleThumb,
+                active && { borderColor: targetTheme.accent },
+              ]}
+            >
+              <Image source={item.asset} style={StyleSheet.absoluteFill} contentFit="cover" />
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* Caption */}
+      <TextInput
+        value={caption}
+        onChangeText={setCaption}
+        maxLength={MAX_CAPTION_LENGTH}
+        placeholder="Tulis catatan singkat (opsional)..."
+        placeholderTextColor={colors.tertiary}
+        style={[
+          styles.input,
+          {
+            backgroundColor: colors.inputBg,
+            borderColor: colors.glassBorder,
+            color: colors.ink,
+            fontFamily: fonts.medium,
+          },
+        ]}
+      />
+
+      {/* Geotag Picker */}
+      <View style={styles.locationHeader}>
+        <View style={styles.locationTitleRow}>
+          <MapPin size={13} color={targetTheme.accent} />
+          <Text style={[styles.locationTitle, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
+            Geotag Peta Foto
+          </Text>
+        </View>
+        <Pressable
+          onPress={handleUseCurrentGps}
+          disabled={locating}
+          style={[styles.gpsBtn, { backgroundColor: targetTheme.tint }]}
+        >
+          {locating ? (
+            <ActivityIndicator size="small" color={targetTheme.accent} />
+          ) : (
+            <Text style={[styles.gpsBtnText, { color: targetTheme.tintInk, fontFamily: fonts.bold }]}>
+              Deteksi GPS
+            </Text>
+          )}
+        </Pressable>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.locChipsRow}
+      >
+        <FilterChip
+          label="Tanpa lokasi (EXIF dihapus)"
+          active={selectedLocation === null}
+          compact
+          onPress={() => setSelectedLocation(null)}
+        />
+        {JAKARTA_PLACES.map((pl) => (
+          <FilterChip
+            key={pl.id}
+            label={pl.shortName}
+            active={selectedLocation?.id === pl.id}
+            compact
+            onPress={() => setSelectedLocation(pl)}
+          />
+        ))}
+        {selectedLocation && !JAKARTA_PLACES.some((p) => p.id === selectedLocation.id) ? (
+          <FilterChip
+            label={`📍 ${selectedLocation.shortName}`}
+            active
+            compact
+            onPress={() => {}}
+          />
+        ) : null}
+      </ScrollView>
+
+      {/* Special Moment Toggle */}
+      <GlassSurface variant="card" style={styles.specialCard}>
+        <View style={styles.specialRow}>
+          <View style={styles.specialTexts}>
+            <Text style={[styles.specialTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+              Tandai Momen Spesial
+            </Text>
+            <Text style={[styles.specialSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+              Beri bingkai emas & stiker di kalender visual
+            </Text>
+          </View>
+          <IosSwitch
+            value={special}
+            onValueChange={() => setSpecial((v) => !v)}
+            accessibilityLabel="Tandai momen spesial"
+          />
+        </View>
+        {special ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.stickerRow}
+          >
+            {SPECIAL_STICKERS.map((st) => {
+              const active = sticker === st;
+              return (
+                <Pressable
+                  key={st}
+                  onPress={() => setSticker(st)}
+                  style={[
+                    styles.stickerBtn,
+                    {
+                      backgroundColor: active ? targetTheme.tint : colors.pillMutedBg,
+                      borderColor: active ? targetTheme.accent : 'transparent',
+                    },
+                  ]}
+                >
+                  <Text style={styles.stickerChar}>{st}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+      </GlassSurface>
+
+      {/* Submit */}
+      <Pressable
+        onPress={handleSend}
+        disabled={submitting}
+        accessibilityRole="button"
+        style={[
+          styles.sendBtn,
+          { backgroundColor: targetTheme.accent, opacity: submitting ? 0.7 : 1 },
+        ]}
+      >
+        {submitting ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text style={[styles.sendBtnText, { fontFamily: fonts.bold }]}>
+            Simpan PAP ke {targetSpace.name}
+          </Text>
+        )}
+      </Pressable>
+    </GlassModalSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  antiWrongBanner: {
+    borderRadius: 20,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    marginBottom: 12,
+  },
+  antiWrongTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    opacity: 0.92,
+    marginBottom: 3,
+  },
+  antiWrongMeta: {
+    color: '#FFFFFF',
+    fontSize: 11,
+  },
+  antiWrongSpaceName: {
+    color: '#FFFFFF',
+    fontSize: 16,
+  },
+  antiWrongPills: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 8,
+  },
+  awPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  awPillActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  awPillText: {
+    fontSize: 11.5,
+  },
+  previewBox: {
+    height: 215,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: '#141416',
+    marginBottom: 10,
+    position: 'relative',
+  },
+  sizeBadge: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 20, 24, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  sizeBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+  },
+  pickerActions: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  pickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  pickerBtnText: {
+    color: '#1C1C1E',
+    fontSize: 11,
+  },
+  sampleStrip: {
+    flexDirection: 'row',
+    gap: 7,
+    marginBottom: 10,
+  },
+  sampleThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  input: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  locationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  locationTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  locationTitle: {
+    fontSize: 12,
+  },
+  gpsBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  gpsBtnText: {
+    fontSize: 11,
+  },
+  locChipsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingBottom: 10,
+  },
+  specialCard: {
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  specialRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  specialTexts: {
+    flex: 1,
+  },
+  specialTitle: {
+    fontSize: 13,
+  },
+  specialSub: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  stickerRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 10,
+  },
+  stickerBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickerChar: {
+    fontSize: 16,
+  },
+  sendBtn: {
+    borderRadius: 999,
+    paddingVertical: 13.5,
+    alignItems: 'center',
+  },
+  sendBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+});

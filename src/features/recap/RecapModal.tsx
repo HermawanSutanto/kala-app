@@ -1,0 +1,208 @@
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
+
+import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
+import { resolvePhotoUri } from '@/services/fileStorage.service';
+import {
+  exportMonthlyCalendarPdf,
+  saveCollagePosterToGallery,
+} from '@/services/recapExport.service';
+import { useAppStore } from '@/store/useAppStore';
+import { useAppTheme } from '@/theme/useAppTheme';
+import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
+import { formatMonthYearLabel, getMonthPrefix } from '@/utils/date.utils';
+
+export function RecapModal() {
+  const visible = useAppStore((s) => s.recapOpen);
+  const setVisible = useAppStore((s) => s.setRecapOpen);
+  const calYear = useAppStore((s) => s.calYear);
+  const calMonth = useAppStore((s) => s.calMonth);
+  const activeSpace = useAppStore(
+    (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
+  );
+  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const showToast = useAppStore((s) => s.showToast);
+  const { colors, spaceTheme, fonts } = useAppTheme();
+
+  const posterRef = useRef<ViewShotRef>(null);
+  const [busy, setBusy] = useState<'poster' | 'pdf' | null>(null);
+
+  if (!activeSpace) return null;
+
+  const prefix = getMonthPrefix(calYear, calMonth);
+  const monthPhotos = photos.filter((p) => p.dateKey.startsWith(prefix));
+  const displayPhotos = monthPhotos.length > 0 ? monthPhotos : photos;
+  const slots = Array.from({ length: 6 }, (_, idx) => displayPhotos[idx] ?? null);
+  const monthLabel = formatMonthYearLabel(calYear, calMonth);
+
+  const handleSavePoster = async () => {
+    setBusy('poster');
+    try {
+      const res = await saveCollagePosterToGallery(posterRef);
+      if (res.ok) {
+        setVisible(false);
+        showToast('Poster kolase disimpan ke Galeri Android');
+      } else {
+        showToast(res.reason ?? 'Gagal menyimpan poster');
+      }
+    } catch {
+      showToast('Gagal menyimpan poster ke Galeri');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setBusy('pdf');
+    try {
+      await exportMonthlyCalendarPdf({
+        space: activeSpace,
+        year: calYear,
+        month: calMonth,
+        photos,
+      });
+      setVisible(false);
+      showToast(`PDF Kalender ${monthLabel} siap dibagikan`);
+    } catch {
+      showToast('Gagal mengekspor PDF kalender');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <GlassModalSheet
+      visible={visible}
+      onClose={() => setVisible(false)}
+      title={`Rekap ${monthLabel}`}
+      subtitle={`${activeSpace.name} · Kolase otomatis`}
+    >
+      <ViewShot ref={posterRef} options={{ format: 'png', quality: 1 }}>
+        <View
+          style={[
+            styles.posterFrame,
+            { backgroundColor: colors.inputBg, borderColor: colors.glassBorder },
+          ]}
+        >
+          <View style={styles.posterHeader}>
+            <Text style={[styles.posterTitle, { color: colors.ink, fontFamily: fonts.bold }]}>
+              {activeSpace.name}
+            </Text>
+            <Text style={[styles.posterMonth, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
+              {monthLabel}
+            </Text>
+          </View>
+          <View style={styles.collageGrid}>
+            {slots.map((item, idx) => (
+              <View key={item ? item.id : `empty-${idx}`} style={styles.collageSlot}>
+                <Image
+                  source={
+                    item
+                      ? { uri: resolvePhotoUri(item.localPath) }
+                      : SAMPLE_PHOTO_ASSETS[idx % SAMPLE_PHOTO_ASSETS.length]!.asset
+                  }
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                />
+              </View>
+            ))}
+          </View>
+        </View>
+      </ViewShot>
+
+      <View style={styles.actionsRow}>
+        <Pressable
+          onPress={handleSavePoster}
+          disabled={busy !== null}
+          style={[styles.primaryBtn, { backgroundColor: spaceTheme.accent }]}
+        >
+          {busy === 'poster' ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={[styles.primaryBtnText, { fontFamily: fonts.bold }]}>
+              Simpan Poster
+            </Text>
+          )}
+        </Pressable>
+
+        <Pressable
+          onPress={handleExportPdf}
+          disabled={busy !== null}
+          style={[
+            styles.secondaryBtn,
+            { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+          ]}
+        >
+          {busy === 'pdf' ? (
+            <ActivityIndicator color={colors.ink} size="small" />
+          ) : (
+            <Text style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.bold }]}>
+              Ekspor PDF
+            </Text>
+          )}
+        </Pressable>
+      </View>
+    </GlassModalSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  posterFrame: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 10,
+    marginBottom: 14,
+  },
+  posterHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  posterTitle: {
+    fontSize: 13.5,
+  },
+  posterMonth: {
+    fontSize: 12,
+  },
+  collageGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+    justifyContent: 'space-between',
+  },
+  collageSlot: {
+    width: '31.8%',
+    aspectRatio: 3 / 4,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#1C1C1E',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  primaryBtn: {
+    flex: 1,
+    borderRadius: 999,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+  },
+  secondaryBtn: {
+    flex: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: 13.5,
+  },
+});

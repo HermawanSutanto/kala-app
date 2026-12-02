@@ -1,0 +1,110 @@
+import { getDatabase } from '@/db/database';
+import { generateUuid } from '@/utils/id.utils';
+import type { DateCategory, ImportantDate, SyncStatus } from '@/types/domain.types';
+
+interface DateRow {
+  id: string;
+  space_id: string;
+  title: string;
+  date_iso: string;
+  category: string;
+  reminder_enabled: number;
+  notification_id: string | null;
+  auto_birthday: number;
+  sync_status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapDateRow(row: DateRow): ImportantDate {
+  return {
+    id: row.id,
+    spaceId: row.space_id,
+    title: row.title,
+    dateIso: row.date_iso,
+    category: row.category as DateCategory,
+    reminderEnabled: row.reminder_enabled === 1,
+    notificationId: row.notification_id,
+    autoBirthday: row.auto_birthday === 1,
+    syncStatus: row.sync_status as SyncStatus,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export const dateRepository = {
+  getDatesBySpace(spaceId: string): ImportantDate[] {
+    const db = getDatabase();
+    const rows = db.getAllSync<DateRow>(
+      'SELECT * FROM important_dates WHERE space_id = ? ORDER BY date_iso ASC;',
+      [spaceId]
+    );
+    return rows.map(mapDateRow);
+  },
+
+  insertRawDate(item: ImportantDate): void {
+    const db = getDatabase();
+    db.runSync(
+      `INSERT INTO important_dates (
+        id, space_id, title, date_iso, category,
+        reminder_enabled, notification_id, auto_birthday,
+        sync_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      [
+        item.id,
+        item.spaceId,
+        item.title,
+        item.dateIso,
+        item.category,
+        item.reminderEnabled ? 1 : 0,
+        item.notificationId ?? null,
+        item.autoBirthday ? 1 : 0,
+        item.syncStatus,
+        item.createdAt,
+        item.updatedAt,
+      ]
+    );
+  },
+
+  createDate(params: {
+    spaceId: string;
+    title: string;
+    dateIso: string;
+    category: DateCategory;
+    reminderEnabled: boolean;
+    notificationId?: string | null;
+    autoBirthday?: boolean;
+  }): ImportantDate {
+    const now = new Date().toISOString();
+    const item: ImportantDate = {
+      id: generateUuid(),
+      spaceId: params.spaceId,
+      title: params.title.trim(),
+      dateIso: params.dateIso,
+      category: params.category,
+      reminderEnabled: params.reminderEnabled,
+      notificationId: params.notificationId ?? null,
+      autoBirthday: params.autoBirthday ?? false,
+      syncStatus: 'local_only',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.insertRawDate(item);
+    return item;
+  },
+
+  updateReminder(dateId: string, reminderEnabled: boolean, notificationId: string | null): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE important_dates
+       SET reminder_enabled = ?, notification_id = ?, updated_at = ?
+       WHERE id = ?;`,
+      [reminderEnabled ? 1 : 0, notificationId, new Date().toISOString(), dateId]
+    );
+  },
+
+  deleteDate(dateId: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM important_dates WHERE id = ?;', [dateId]);
+  },
+};
