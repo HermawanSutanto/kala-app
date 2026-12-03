@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.RemoteViews
 import com.kala.memo.MainActivity
 import com.kala.memo.R
@@ -33,10 +34,12 @@ class KalaSmallWidgetProvider : AppWidgetProvider() {
     ) {
       val views = RemoteViews(context.packageName, R.layout.kala_widget_small_layout)
 
+      var spaceId = ""
       var spaceName = "Kala"
       var senderName = "Kamu"
       var streakText = "Streak 0 hr"
       var photoPath: String? = null
+      var latestDateKey = ""
       var focalX = 0.5f
       var focalY = 0.5f
 
@@ -44,6 +47,7 @@ class KalaSmallWidgetProvider : AppWidgetProvider() {
         val snapshotFile = File(context.filesDir, SNAPSHOT_FILE)
         if (snapshotFile.exists()) {
           val json = JSONObject(snapshotFile.readText())
+          spaceId = json.optString("spaceId", "")
           spaceName = json.optString("spaceName", "Kala").ifBlank { "Kala" }
           senderName = json.optString("latestSender", "Kamu").ifBlank { "Kamu" }
           val streakDays = json.optInt("streakDays", 0)
@@ -52,6 +56,7 @@ class KalaSmallWidgetProvider : AppWidgetProvider() {
           if (rawUri.isNotBlank()) {
             photoPath = rawUri.removePrefix("file://")
           }
+          latestDateKey = json.optString("latestDateKey", "")
           focalX = json.optDouble("latestFocalX", 0.5).toFloat()
           focalY = json.optDouble("latestFocalY", 0.5).toFloat()
         }
@@ -77,7 +82,12 @@ class KalaSmallWidgetProvider : AppWidgetProvider() {
         views.setImageViewResource(R.id.small_widget_photo, R.mipmap.ic_launcher)
       }
 
-      val launchIntent = Intent(context, MainActivity::class.java).apply {
+      val openUrl = if (latestDateKey.isNotBlank()) {
+        "kala:///?action=open-photo&dateKey=${Uri.encode(latestDateKey)}&spaceId=${Uri.encode(spaceId)}"
+      } else {
+        "kala:///"
+      }
+      val launchIntent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl), context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       }
       val pendingIntent = PendingIntent.getActivity(

@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 const DB_NAME = 'kala_local.db';
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
@@ -122,6 +122,15 @@ function migrateDatabase(db: SQLite.SQLiteDatabase): void {
     }
     if (!colNames.has('smile_score')) {
       db.execSync('ALTER TABLE pap_photos ADD COLUMN smile_score REAL NOT NULL DEFAULT 0;');
+    }
+    db.execSync('PRAGMA user_version = 2;');
+  }
+
+  if (currentVersion < 3) {
+    const columns = db.getAllSync<{ name: string }>('PRAGMA table_info(pap_photos);');
+    const colNames = new Set(columns.map((c) => c.name));
+    if (!colNames.has('mood_tag')) {
+      db.execSync('ALTER TABLE pap_photos ADD COLUMN mood_tag TEXT;');
     }
     db.execSync(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
   }

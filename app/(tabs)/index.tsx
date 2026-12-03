@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronLeft, ChevronRight, Flame, X } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, ChevronRight, Flame, Play, X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { CalendarCell } from '@/features/calendar/CalendarCell';
@@ -36,6 +36,8 @@ export default function CalendarScreen() {
 
   const shiftCalendarMonth = useAppStore((s) => s.shiftCalendarMonth);
   const jumpToTodayMonth = useAppStore((s) => s.jumpToTodayMonth);
+  const setYearHeatmapOpen = useAppStore((s) => s.setYearHeatmapOpen);
+  const setStoryOpen = useAppStore((s) => s.setStoryOpen);
   const dismissOnThisDay = useAppStore((s) => s.dismissOnThisDay);
   const setSpaceSwitcherOpen = useAppStore((s) => s.setSpaceSwitcherOpen);
   const setOnThisDayOpen = useAppStore((s) => s.setOnThisDayOpen);
@@ -205,23 +207,44 @@ export default function CalendarScreen() {
       {/* Visual Calendar Card */}
       <GlassSurface variant="card" style={styles.calCard}>
         <View style={styles.calHeader}>
-          <View style={styles.calTitleBlock}>
-            <Text
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={[styles.calMonth, { color: colors.ink, fontFamily: fonts.bold }]}
-            >
-              {formatMonthYearLabel(calYear, calMonth)}
-            </Text>
+          <Pressable
+            onPress={() => setYearHeatmapOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Buka kalender tahunan"
+            style={styles.calTitleBlock}
+          >
+            <View style={styles.calMonthRow}>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[styles.calMonth, { color: colors.ink, fontFamily: fonts.bold }]}
+              >
+                {formatMonthYearLabel(calYear, calMonth)}
+              </Text>
+              <ChevronDown size={14} color={spaceTheme.accent} />
+            </View>
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
               style={[styles.calSub, { color: colors.secondary, fontFamily: fonts.medium }]}
             >
-              {totalInMonth} PAP · Ketuk foto untuk melihat
+              {totalInMonth} PAP · Ketuk bulan untuk peta tahun
             </Text>
-          </View>
+          </Pressable>
           <View style={styles.calNav}>
+            {photos.length > 0 ? (
+              <Pressable
+                onPress={() => setStoryOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Putar kenangan bulan ini"
+                style={[styles.storyPillBtn, { backgroundColor: spaceTheme.tint }]}
+              >
+                <Play size={11} color={spaceTheme.accent} fill={spaceTheme.accent} />
+                <Text style={[styles.todayPillText, { color: spaceTheme.tintInk, fontFamily: fonts.bold }]}>
+                  Putar
+                </Text>
+              </Pressable>
+            ) : null}
             {!isViewingCurrentMonth ? (
               <Pressable
                 onPress={jumpToTodayMonth}
@@ -424,9 +447,23 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingRight: 4,
   },
+  calMonthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   calMonth: {
     fontSize: 17,
     letterSpacing: -0.3,
+    flexShrink: 1,
+  },
+  storyPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
   },
   calSub: {
     fontSize: 11.5,

@@ -47,6 +47,7 @@ const backupPhotoSchema = z.object({
   focalY: z.number().min(0).max(1).optional(),
   faceCount: z.number().int().min(0).optional(),
   smileScore: z.number().min(0).max(1).optional(),
+  moodTag: z.enum(['bahagia', 'tenang', 'seru', 'kangen', 'lelah']).nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   deletedAt: z.string().nullable().optional(),

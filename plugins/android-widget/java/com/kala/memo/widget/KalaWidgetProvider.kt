@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.widget.RemoteViews
 import com.kala.memo.MainActivity
 import com.kala.memo.R
@@ -34,11 +35,13 @@ class KalaWidgetProvider : AppWidgetProvider() {
     ) {
       val views = RemoteViews(context.packageName, R.layout.kala_widget_layout)
 
+      var spaceId = ""
       var spaceName = "Kala"
       var caption = "Buka Kala untuk kirim Daily PAP hari ini"
       var streakText = "0 hr"
       var countdownText = "Streak aktif"
       var photoPath: String? = null
+      var latestDateKey = ""
       var accentColor = "#C85A4B"
       var focalX = 0.5f
       var focalY = 0.5f
@@ -47,6 +50,7 @@ class KalaWidgetProvider : AppWidgetProvider() {
         val snapshotFile = File(context.filesDir, SNAPSHOT_FILE)
         if (snapshotFile.exists()) {
           val json = JSONObject(snapshotFile.readText())
+          spaceId = json.optString("spaceId", "")
           spaceName = json.optString("spaceName", "Kala").ifBlank { "Kala" }
           caption = json.optString("latestCaption", caption).ifBlank { caption }
           val streakDays = json.optInt("streakDays", 0)
@@ -64,6 +68,7 @@ class KalaWidgetProvider : AppWidgetProvider() {
           if (rawUri.isNotBlank()) {
             photoPath = rawUri.removePrefix("file://")
           }
+          latestDateKey = json.optString("latestDateKey", "")
           accentColor = json.optString("accentColor", accentColor)
           focalX = json.optDouble("latestFocalX", 0.5).toFloat()
           focalY = json.optDouble("latestFocalY", 0.5).toFloat()
@@ -97,16 +102,33 @@ class KalaWidgetProvider : AppWidgetProvider() {
         views.setImageViewResource(R.id.widget_photo, R.mipmap.ic_launcher)
       }
 
-      val launchIntent = Intent(context, MainActivity::class.java).apply {
+      val openUrl = if (latestDateKey.isNotBlank()) {
+        "kala:///?action=open-photo&dateKey=${Uri.encode(latestDateKey)}&spaceId=${Uri.encode(spaceId)}"
+      } else {
+        "kala:///"
+      }
+      val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl), context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       }
-      val pendingIntent = PendingIntent.getActivity(
+      val openPendingIntent = PendingIntent.getActivity(
         context,
         appWidgetId,
-        launchIntent,
+        openIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
-      views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+      views.setOnClickPendingIntent(R.id.widget_root, openPendingIntent)
+
+      val composeUrl = "kala:///?action=compose&spaceId=${Uri.encode(spaceId)}"
+      val composeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(composeUrl), context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val composePendingIntent = PendingIntent.getActivity(
+        context,
+        appWidgetId + 20000,
+        composeIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      views.setOnClickPendingIntent(R.id.widget_camera_btn, composePendingIntent)
 
       appWidgetManager.updateAppWidget(appWidgetId, views)
     }

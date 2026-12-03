@@ -159,6 +159,15 @@ export const spaceRepository = {
     ]);
   },
 
+  updateMembers(spaceId: string, members: SpaceMember[]): void {
+    const db = getDatabase();
+    db.runSync('UPDATE spaces SET members_json = ?, updated_at = ? WHERE id = ?;', [
+      JSON.stringify(members),
+      new Date().toISOString(),
+      spaceId,
+    ]);
+  },
+
   deleteSpace(spaceId: string): void {
     const db = getDatabase();
     db.runSync('DELETE FROM spaces WHERE id = ?;', [spaceId]);

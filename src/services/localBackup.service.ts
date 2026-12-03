@@ -142,6 +142,7 @@ export async function importLocalBackupFile(): Promise<{
       focalY: rest.focalY ?? 0.5,
       faceCount: rest.faceCount ?? 0,
       smileScore: rest.smileScore ?? 0,
+      moodTag: rest.moodTag ?? null,
       localPath: relativePath,
       remoteUrl: null,
       sticker: rest.sticker ?? null,

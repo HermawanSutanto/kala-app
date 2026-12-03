@@ -38,15 +38,16 @@ import {
   JAKARTA_PLACES,
   MAX_CAPTION_LENGTH,
   MAX_COMMENT_LENGTH,
+  MOOD_TAGS,
   REACTION_EMOJIS,
   SPECIAL_STICKERS,
 } from '@/utils/constants';
 import { formatIndonesianDate } from '@/utils/date.utils';
-import { getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
+import { clampFocal, getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
 import { triggerHaptic } from '@/utils/haptics.utils';
 import { getActiveReactionEmojis } from '@/utils/reaction.utils';
 import { createCommentSchema } from '@/utils/validation.schemas';
-import type { PhotoLocation, ReactionEmoji } from '@/types/domain.types';
+import type { PapMoodTag, PhotoLocation, ReactionEmoji } from '@/types/domain.types';
 
 export function PhotoStackModal() {
   const target = useAppStore((s) => s.photoStackTarget);
@@ -105,6 +106,10 @@ function PhotoStackModalContent({
   const [editCaption, setEditCaption] = useState('');
   const [editLocation, setEditLocation] = useState<PhotoLocation | null>(null);
   const [editSticker, setEditSticker] = useState<string | null>(null);
+  const [editFocalX, setEditFocalX] = useState(0.5);
+  const [editFocalY, setEditFocalY] = useState(0.5);
+  const [editMoodTag, setEditMoodTag] = useState<PapMoodTag | null>(null);
+  const [refocusSize, setRefocusSize] = useState({ width: 260, height: 140 });
   const [fitFull, setFitFull] = useState(true);
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
@@ -179,6 +184,9 @@ function PhotoStackModalContent({
     setEditCaption(photo.caption);
     setEditLocation(photo.location);
     setEditSticker(photo.sticker ?? (photo.special ? '✨' : null));
+    setEditFocalX(photo.focalX ?? 0.5);
+    setEditFocalY(photo.focalY ?? 0.5);
+    setEditMoodTag(photo.moodTag ?? null);
     setEditingPap(true);
   };
 
@@ -188,6 +196,9 @@ function PhotoStackModalContent({
       caption: editCaption,
       location: editLocation,
       sticker: photo.special ? editSticker || '✨' : null,
+      focalX: editFocalX,
+      focalY: editFocalY,
+      moodTag: editMoodTag,
     });
     setEditingPap(false);
     triggerHaptic('success');
@@ -204,16 +215,20 @@ function PhotoStackModalContent({
   };
 
   const handleDelete = () => {
-    Alert.alert('Hapus PAP Ini?', 'Foto akan dihapus permanen dari penyimpanan lokal perangkat.', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: () => {
-          void deletePap(photo);
+    Alert.alert(
+      'Pindahkan ke Baru Dihapus?',
+      'Foto dapat dipulihkan dalam 30 hari dari menu Baru Dihapus di tab Ruang.',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: () => {
+            void deletePap(photo);
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   const handleSharePolaroid = async () => {
@@ -256,6 +271,9 @@ function PhotoStackModalContent({
   };
 
   const faceLabel = getFaceSmartLabel(photo.faceCount ?? 0, photo.smileScore ?? 0);
+  const moodSpec = photo.moodTag
+    ? MOOD_TAGS.find((m) => m.id === photo.moodTag) ?? null
+    : null;
 
   return (
     <>
@@ -468,6 +486,71 @@ function PhotoStackModalContent({
             </ScrollView>
           ) : null}
 
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.editRow}
+          >
+            {MOOD_TAGS.map((m) => (
+              <FilterChip
+                key={m.id}
+                label={`${m.emoji} ${m.label}`}
+                active={editMoodTag === m.id}
+                compact
+                onPress={() => setEditMoodTag((prev) => (prev === m.id ? null : m.id))}
+              />
+            ))}
+          </ScrollView>
+
+          <View style={styles.refocusHeader}>
+            <Text style={[styles.refocusTitle, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
+              Ketuk foto untuk atur fokus preview
+            </Text>
+            <Pressable
+              onPress={() => {
+                setEditFocalX(0.5);
+                setEditFocalY(0.5);
+              }}
+            >
+              <Text style={[styles.refocusReset, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
+                Reset Tengah
+              </Text>
+            </Pressable>
+          </View>
+
+          <Pressable
+            onLayout={(e) => {
+              const { width, height } = e.nativeEvent.layout;
+              if (width > 0 && height > 0) setRefocusSize({ width, height });
+            }}
+            onPress={(e) => {
+              const nx = clampFocal(e.nativeEvent.locationX / Math.max(1, refocusSize.width));
+              const ny = clampFocal(e.nativeEvent.locationY / Math.max(1, refocusSize.height));
+              triggerHaptic('selection');
+              setEditFocalX(nx);
+              setEditFocalY(ny);
+            }}
+            style={styles.refocusBox}
+          >
+            <Image
+              source={{ uri: resolvePhotoUri(photo.localPath) }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              contentPosition={getPhotoContentPosition(editFocalX, editFocalY)}
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                styles.refocusCrosshair,
+                {
+                  borderColor: spaceTheme.accent,
+                  left: `${Math.round(editFocalX * 100)}%`,
+                  top: `${Math.round(editFocalY * 100)}%`,
+                },
+              ]}
+            />
+          </Pressable>
+
           <View style={styles.editActions}>
             <Pressable
               onPress={() => setEditingPap(false)}
@@ -556,9 +639,11 @@ function PhotoStackModalContent({
               colors={['transparent', 'rgba(0,0,0,0.82)']}
               style={styles.captionBar}
             >
-              {faceLabel ? (
+              {faceLabel || moodSpec ? (
                 <Text style={[styles.faceMetaText, { fontFamily: fonts.bold }]}>
-                  {faceLabel}
+                  {[faceLabel, moodSpec ? `${moodSpec.emoji} ${moodSpec.label}` : null]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Text>
               ) : null}
               <Text style={[styles.captionText, { fontFamily: fonts.semiBold }]}>
@@ -982,5 +1067,36 @@ const styles = StyleSheet.create({
   sendBtnText: {
     color: '#FFFFFF',
     fontSize: 12.5,
+  },
+  refocusHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+    marginBottom: 6,
+  },
+  refocusTitle: {
+    fontSize: 11.5,
+  },
+  refocusReset: {
+    fontSize: 11.5,
+  },
+  refocusBox: {
+    height: 132,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#141416',
+    marginBottom: 10,
+    position: 'relative',
+  },
+  refocusCrosshair: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 2.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    marginLeft: -12,
+    marginTop: -12,
   },
 });

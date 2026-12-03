@@ -15,6 +15,7 @@ function makePhoto(overrides: Partial<PapPhoto>): PapPhoto {
     location: overrides.location ?? null,
     special: overrides.special ?? false,
     sticker: null,
+    moodTag: overrides.moodTag ?? null,
     qualityMode: 'webp_saver',
     sizeBytes: 1000,
     sizeLabel: '1 KB · WebP',
@@ -42,6 +43,7 @@ describe('archive.utils', () => {
       caption: 'Kopi pagi di Kemang',
       faceCount: 2,
       smileScore: 0.88,
+      moodTag: 'bahagia',
     }),
     makePhoto({
       id: 'b',
@@ -167,6 +169,16 @@ describe('archive.utils', () => {
         specialOnly: false,
         senderFilter: 'all',
         faceFilter: 'smiles',
+      }).map((p) => p.id)
+    ).toEqual(['a']);
+
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        moodFilter: 'bahagia',
       }).map((p) => p.id)
     ).toEqual(['a']);
   });

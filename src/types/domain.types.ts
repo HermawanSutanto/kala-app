@@ -7,6 +7,7 @@ export type SyncStatus = 'local_only' | 'pending_sync' | 'synced' | 'failed';
 export type AppTabKey = 'calendar' | 'archive' | 'dates' | 'space';
 export type ArchiveViewMode = 'grid' | 'map';
 export type ArchiveFaceFilter = 'all' | 'with_faces' | 'couple_group' | 'smiles';
+export type PapMoodTag = 'bahagia' | 'tenang' | 'seru' | 'kangen' | 'lelah';
 
 export interface SpaceMember {
   id: string;
@@ -58,6 +59,7 @@ export interface PapPhoto {
   focalY: number; // 0..1 normalized vertical focal center (default 0.5)
   faceCount: number;
   smileScore: number;
+  moodTag?: PapMoodTag | null;
   syncStatus: SyncStatus;
   createdAt: string;
   updatedAt: string;
@@ -111,6 +113,7 @@ export interface WidgetSnapshot {
   accentColor: string;
   streakDays: number;
   latestPhotoUri: string | null;
+  latestDateKey?: string | null;
   latestFocalX: number;
   latestFocalY: number;
   latestCaption: string;

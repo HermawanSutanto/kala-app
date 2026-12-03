@@ -132,4 +132,11 @@ export const dateRepository = {
     const db = getDatabase();
     db.runSync('DELETE FROM important_dates WHERE id = ?;', [dateId]);
   },
+
+  deleteAutoBirthdayDates(spaceId: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM important_dates WHERE space_id = ? AND auto_birthday = 1;', [
+      spaceId,
+    ]);
+  },
 };

@@ -11,7 +11,7 @@ import {
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { Camera, ImagePlus, MapPin, Sparkles } from 'lucide-react-native';
+import { Camera, ImagePlus, Layers, MapPin, Sparkles } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
@@ -28,14 +28,16 @@ import { useAppTheme } from '@/theme/useAppTheme';
 import {
   JAKARTA_PLACES,
   MAX_CAPTION_LENGTH,
+  MOOD_TAGS,
   SAMPLE_PHOTO_ASSETS,
   SPECIAL_STICKERS,
+  type SamplePhotoAsset,
 } from '@/utils/constants';
 import { formatIndonesianDate, getTodayDateKey } from '@/utils/date.utils';
 import { extractExifCoordinates, extractExifDateKey } from '@/utils/exif.utils';
 import { getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
 import { createPapSchema } from '@/utils/validation.schemas';
-import type { PhotoLocation } from '@/types/domain.types';
+import type { PapMoodTag, PhotoLocation } from '@/types/domain.types';
 
 export function ComposerModal() {
   const visible = useAppStore((s) => s.composerOpen);
@@ -67,20 +69,22 @@ function ComposerModalContent({
   const closeComposer = useAppStore((s) => s.closeComposer);
   const spaces = useAppStore((s) => s.spaces);
   const submitPap = useAppStore((s) => s.submitPap);
+  const submitBatchPaps = useAppStore((s) => s.submitBatchPaps);
   const showToast = useAppStore((s) => s.showToast);
 
   const [targetSpaceId, setTargetSpaceId] = useState(initialSpaceId);
   const [pickedUri, setPickedUri] = useState<string | null>(null);
-  const [sampleKey, setSampleKey] = useState<
-    'coffee' | 'sunset' | 'dinner' | 'lunch' | 'campus' | 'concert'
-  >('coffee');
+  const [sampleKey, setSampleKey] = useState<SamplePhotoAsset['key'] | null>(null);
+  const [showSampleStrip, setShowSampleStrip] = useState(false);
   const [caption, setCaption] = useState(prefillPrompt ? `Jawab prompt: ${prefillPrompt}` : '');
+  const [moodTag, setMoodTag] = useState<PapMoodTag | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<PhotoLocation | null>(
     JAKARTA_PLACES[1] ?? null
   );
   const [special, setSpecial] = useState(false);
   const [sticker, setSticker] = useState<string>('✨');
   const [submitting, setSubmitting] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [previewFull, setPreviewFull] = useState(false);
   const [fullScreenPreview, setFullScreenPreview] = useState(false);
@@ -106,11 +110,14 @@ function ComposerModalContent({
     ? 'HD Original · ~1.4 MB'
     : 'Kompresi otomatis WebP · ~142 KB';
 
-  const activeSample =
-    SAMPLE_PHOTO_ASSETS.find((s) => s.key === sampleKey) ?? SAMPLE_PHOTO_ASSETS[0]!;
+  const activeSample = sampleKey
+    ? SAMPLE_PHOTO_ASSETS.find((s) => s.key === sampleKey) ?? null
+    : null;
+  const hasSelectedPhoto = Boolean(pickedUri || activeSample);
 
   const processPickedAsset = async (asset: ImagePicker.ImagePickerAsset) => {
     setPickedUri(asset.uri);
+    setSampleKey(null);
     setAnalyzingFace(true);
 
     const exif = asset.exif as Record<string, unknown> | undefined;
@@ -193,6 +200,76 @@ function ComposerModalContent({
     }
   };
 
+  const handleBatchImportGallery = async () => {
+    if (submitting || batchProgress) return;
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      showToast('Izin galeri diperlukan untuk mengimpor banyak foto');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: 12,
+      quality: 0.9,
+      exif: true,
+    });
+    if (result.canceled || result.assets.length === 0) return;
+
+    const today = getTodayDateKey();
+    const fallbackDate = effectiveDateKey || today;
+    const items: {
+      spaceId: string;
+      sourceUri: string;
+      dateKey: string;
+      location: PhotoLocation | null;
+      focalX: number;
+      focalY: number;
+      faceCount: number;
+      smileScore: number;
+      caption?: string;
+    }[] = [];
+
+    try {
+      for (let i = 0; i < result.assets.length; i += 1) {
+        const asset = result.assets[i]!;
+        setBatchProgress(`Memproses ${i + 1}/${result.assets.length}...`);
+        const exif = asset.exif as Record<string, unknown> | undefined;
+        const rawDate = exif ? extractExifDateKey(exif) : null;
+        const dateKey = rawDate && rawDate <= today ? rawDate : fallbackDate;
+
+        let loc: PhotoLocation | null = selectedLocation;
+        const coords = exif ? extractExifCoordinates(exif) : null;
+        if (coords) {
+          loc = {
+            id: `exif-batch-${Date.now()}-${i}`,
+            name: 'Lokasi Foto EXIF',
+            shortName: 'Lokasi EXIF',
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          };
+        }
+
+        const face = await detectFacesOnImage(asset.uri);
+        items.push({
+          spaceId: targetSpace.id,
+          sourceUri: asset.uri,
+          dateKey,
+          location: loc,
+          focalX: face.focalX,
+          focalY: face.focalY,
+          faceCount: face.faceCount,
+          smileScore: face.smileScore,
+          caption: caption.trim() || 'Impor kenangan',
+        });
+      }
+      setBatchProgress('Menyimpan ke kalender...');
+      await submitBatchPaps(items);
+    } finally {
+      setBatchProgress(null);
+    }
+  };
+
   const handleUseCurrentGps = async () => {
     setLocating(true);
     try {
@@ -237,7 +314,11 @@ function ComposerModalContent({
   };
 
   const handleSend = async () => {
-    if (submitting) return;
+    if (submitting || batchProgress) return;
+    if (!hasSelectedPhoto) {
+      showToast('Ambil atau pilih foto terlebih dahulu');
+      return;
+    }
     const parsed = createPapSchema.safeParse({
       spaceId: targetSpace.id,
       caption,
@@ -252,7 +333,7 @@ function ComposerModalContent({
       await submitPap({
         spaceId: targetSpace.id,
         sourceUri: pickedUri,
-        sampleKey,
+        sampleKey: sampleKey ?? undefined,
         caption: parsed.data.caption,
         location: selectedLocation,
         special: parsed.data.special,
@@ -262,6 +343,7 @@ function ComposerModalContent({
         focalY: pickedUri ? faceMeta.focalY : 0.5,
         faceCount: pickedUri ? faceMeta.faceCount : 0,
         smileScore: pickedUri ? faceMeta.smileScore : 0,
+        moodTag,
       });
     } finally {
       setSubmitting(false);
@@ -327,47 +409,72 @@ function ComposerModalContent({
       </View>
 
       {/* Camera / Photo Preview */}
-      <View style={styles.previewBox}>
-        <Pressable
-          onPress={() => setFullScreenPreview(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Lihat pratinjau foto layar penuh"
-          style={StyleSheet.absoluteFill}
-        >
-          <Image
-            source={pickedUri ? { uri: pickedUri } : activeSample.asset}
-            style={StyleSheet.absoluteFill}
-            contentFit={previewFull ? 'contain' : 'cover'}
-            contentPosition={
-              pickedUri && !previewFull
-                ? getPhotoContentPosition(faceMeta.focalX, faceMeta.focalY)
-                : 'center'
-            }
-          />
-        </Pressable>
-        {analyzingFace || (pickedUri && faceMeta.faceCount > 0) ? (
-          <View style={styles.faceStatusBadge}>
-            <Sparkles size={11} color="#FFD166" />
-            <Text style={[styles.faceStatusText, { fontFamily: fonts.semiBold }]}>
-              {analyzingFace
-                ? 'Mendeteksi wajah...'
-                : `Fokus otomatis · ${getFaceSmartLabel(faceMeta.faceCount, faceMeta.smileScore) ?? 'Wajah'}`}
+      <View
+        style={[
+          styles.previewBox,
+          !hasSelectedPhoto && {
+            backgroundColor: colors.inputBg,
+            borderWidth: 1.5,
+            borderStyle: 'dashed',
+            borderColor: colors.glassBorder,
+          },
+        ]}
+      >
+        {hasSelectedPhoto ? (
+          <>
+            <Pressable
+              onPress={() => setFullScreenPreview(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Lihat pratinjau foto layar penuh"
+              style={StyleSheet.absoluteFill}
+            >
+              <Image
+                source={pickedUri ? { uri: pickedUri } : activeSample!.asset}
+                style={StyleSheet.absoluteFill}
+                contentFit={previewFull ? 'contain' : 'cover'}
+                contentPosition={
+                  pickedUri && !previewFull
+                    ? getPhotoContentPosition(faceMeta.focalX, faceMeta.focalY)
+                    : 'center'
+                }
+              />
+            </Pressable>
+            {analyzingFace || (pickedUri && faceMeta.faceCount > 0) ? (
+              <View style={styles.faceStatusBadge}>
+                <Sparkles size={11} color="#FFD166" />
+                <Text style={[styles.faceStatusText, { fontFamily: fonts.semiBold }]}>
+                  {analyzingFace
+                    ? 'Mendeteksi wajah...'
+                    : `Fokus otomatis · ${getFaceSmartLabel(faceMeta.faceCount, faceMeta.smileScore) ?? 'Wajah'}`}
+                </Text>
+              </View>
+            ) : null}
+            <Pressable
+              onPress={() => setPreviewFull((v) => !v)}
+              style={styles.fitToggleBtn}
+            >
+              <Text style={[styles.faceStatusText, { fontFamily: fonts.bold }]}>
+                {previewFull ? 'Penuh' : 'Auto-Fokus'}
+              </Text>
+            </Pressable>
+            <View style={styles.sizeBadge}>
+              <Text style={[styles.sizeBadgeText, { fontFamily: fonts.semiBold }]}>
+                {sizeText}
+              </Text>
+            </View>
+          </>
+        ) : (
+          <View style={styles.emptyPreview}>
+            <Camera size={26} color={targetTheme.accent} />
+            <Text style={[styles.emptyPreviewTitle, { color: colors.ink, fontFamily: fonts.bold }]}>
+              {batchProgress || 'Ambil atau pilih foto'}
+            </Text>
+            <Text style={[styles.emptyPreviewSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+              Disimpan penuh tanpa dipotong · Deteksi wajah otomatis
             </Text>
           </View>
-        ) : null}
-        <Pressable
-          onPress={() => setPreviewFull((v) => !v)}
-          style={styles.fitToggleBtn}
-        >
-          <Text style={[styles.faceStatusText, { fontFamily: fonts.bold }]}>
-            {previewFull ? 'Penuh' : 'Auto-Fokus'}
-          </Text>
-        </Pressable>
-        <View style={styles.sizeBadge}>
-          <Text style={[styles.sizeBadgeText, { fontFamily: fonts.semiBold }]}>
-            {sizeText}
-          </Text>
-        </View>
+        )}
+
         <View style={styles.pickerActions}>
           <Pressable onPress={handleOpenCamera} style={styles.pickerBtn}>
             <Camera size={13} color="#1C1C1E" />
@@ -376,6 +483,10 @@ function ComposerModalContent({
           <Pressable onPress={handlePickGallery} style={styles.pickerBtn}>
             <ImagePlus size={13} color="#1C1C1E" />
             <Text style={[styles.pickerBtnText, { fontFamily: fonts.bold }]}>Galeri</Text>
+          </Pressable>
+          <Pressable onPress={() => void handleBatchImportGallery()} style={styles.pickerBtn}>
+            <Layers size={13} color="#1C1C1E" />
+            <Text style={[styles.pickerBtnText, { fontFamily: fonts.bold }]}>Impor</Text>
           </Pressable>
         </View>
       </View>
@@ -404,40 +515,50 @@ function ComposerModalContent({
         </View>
       ) : null}
 
-      {/* Quick Sample Strip for instant testing */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.sampleStrip}
+      <Pressable
+        onPress={() => setShowSampleStrip((v) => !v)}
+        style={styles.sampleToggleRow}
       >
-        {SAMPLE_PHOTO_ASSETS.map((item) => {
-          const active = !pickedUri && sampleKey === item.key;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => {
-                setPickedUri(null);
-                setSampleKey(item.key);
-                setDetectedDateKey(null);
-                setEffectiveDateKey(composerDateKey);
-                setFaceMeta({
-                  faceCount: 0,
-                  focalX: 0.5,
-                  focalY: 0.5,
-                  smileScore: 0,
-                  hasSmile: false,
-                });
-              }}
-              style={[
-                styles.sampleThumb,
-                active && { borderColor: targetTheme.accent },
-              ]}
-            >
-              <Image source={item.asset} style={StyleSheet.absoluteFill} contentFit="cover" />
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+        <Text style={[styles.sampleToggleText, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
+          {showSampleStrip ? 'Sembunyikan foto contoh' : 'Atau pilih foto contoh bawaan'}
+        </Text>
+      </Pressable>
+
+      {showSampleStrip ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sampleStrip}
+        >
+          {SAMPLE_PHOTO_ASSETS.map((item) => {
+            const active = !pickedUri && sampleKey === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                onPress={() => {
+                  setPickedUri(null);
+                  setSampleKey(item.key);
+                  setDetectedDateKey(null);
+                  setEffectiveDateKey(composerDateKey);
+                  setFaceMeta({
+                    faceCount: 0,
+                    focalX: 0.5,
+                    focalY: 0.5,
+                    smileScore: 0,
+                    hasSmile: false,
+                  });
+                }}
+                style={[
+                  styles.sampleThumb,
+                  active && { borderColor: targetTheme.accent },
+                ]}
+              >
+                <Image source={item.asset} style={StyleSheet.absoluteFill} contentFit="cover" />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
 
       {/* Caption */}
       <TextInput
@@ -456,6 +577,23 @@ function ComposerModalContent({
           },
         ]}
       />
+
+      {/* Optional Mood Tag */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.locChipsRow}
+      >
+        {MOOD_TAGS.map((m) => (
+          <FilterChip
+            key={m.id}
+            label={`${m.emoji} ${m.label}`}
+            active={moodTag === m.id}
+            compact
+            onPress={() => setMoodTag((prev) => (prev === m.id ? null : m.id))}
+          />
+        ))}
+      </ScrollView>
 
       {/* Geotag Picker */}
       <View style={styles.locationHeader}>
@@ -558,14 +696,17 @@ function ComposerModalContent({
       {/* Submit */}
       <Pressable
         onPress={handleSend}
-        disabled={submitting}
+        disabled={submitting || Boolean(batchProgress)}
         accessibilityRole="button"
         style={[
           styles.sendBtn,
-          { backgroundColor: targetTheme.accent, opacity: submitting ? 0.7 : 1 },
+          {
+            backgroundColor: targetTheme.accent,
+            opacity: submitting || batchProgress || !hasSelectedPhoto ? 0.65 : 1,
+          },
         ]}
       >
-        {submitting ? (
+        {submitting || batchProgress ? (
           <ActivityIndicator color="#FFFFFF" />
         ) : (
           <Text style={[styles.sendBtnText, { fontFamily: fonts.bold }]}>
@@ -576,9 +717,9 @@ function ComposerModalContent({
     </GlassModalSheet>
 
     <FullScreenImageModal
-      visible={fullScreenPreview}
+      visible={fullScreenPreview && hasSelectedPhoto}
       uri={pickedUri}
-      assetSource={pickedUri ? null : activeSample.asset}
+      assetSource={pickedUri ? null : activeSample?.asset ?? null}
       title={targetSpace.name}
       subtitle="Pratinjau foto utuh"
       caption={caption}
@@ -795,5 +936,28 @@ const styles = StyleSheet.create({
   sendBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
+  },
+  emptyPreview: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 34,
+  },
+  emptyPreviewTitle: {
+    fontSize: 14,
+    marginTop: 8,
+  },
+  emptyPreviewSub: {
+    fontSize: 11.5,
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  sampleToggleRow: {
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+  },
+  sampleToggleText: {
+    fontSize: 11.5,
   },
 });

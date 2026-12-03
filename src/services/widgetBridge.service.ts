@@ -40,6 +40,7 @@ export async function syncLocalWidgetSnapshot(params: {
     accentColor: theme.accent,
     streakDays: params.space.streakDays,
     latestPhotoUri: latest ? resolvePhotoUri(latest.localPath) : null,
+    latestDateKey: latest?.dateKey ?? null,
     latestFocalX: latest?.focalX ?? 0.5,
     latestFocalY: latest?.focalY ?? 0.5,
     latestCaption: latest?.caption || 'Belum ada PAP hari ini',

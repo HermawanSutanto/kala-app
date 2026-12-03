@@ -1,4 +1,4 @@
-import type { DateCategory, PhotoLocation, ReactionEmoji } from '@/types/domain.types';
+import type { DateCategory, PapMoodTag, PhotoLocation, ReactionEmoji } from '@/types/domain.types';
 
 export const MAX_SPACE_NAME_LENGTH = 32;
 export const MAX_DATE_TITLE_LENGTH = 45;
@@ -8,6 +8,14 @@ export const MAX_COMMENT_LENGTH = 90;
 export const REACTION_EMOJIS: ReactionEmoji[] = ['❤️', '😂', '🔥', '🥹'];
 
 export const SPECIAL_STICKERS = ['✨', '💛', '🍜', '☕️', '🎸', '🏡', '👟', '🌅'] as const;
+
+export const MOOD_TAGS: { id: PapMoodTag; label: string; emoji: string }[] = [
+  { id: 'bahagia', label: 'Bahagia', emoji: '😊' },
+  { id: 'tenang', label: 'Tenang', emoji: '🌿' },
+  { id: 'seru', label: 'Seru', emoji: '🎉' },
+  { id: 'kangen', label: 'Kangen', emoji: '🤍' },
+  { id: 'lelah', label: 'Lelah', emoji: '☕️' },
+];
 
 export const DATE_CATEGORIES: DateCategory[] = [
   'Trip',

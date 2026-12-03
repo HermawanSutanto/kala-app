@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronRight, Download, Lock, Pencil, RotateCcw, Trash2, Upload } from 'lucide-react-native';
+import { BarChart3, ChevronRight, Download, Lock, Pencil, RotateCcw, Trash2, Upload, Users } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
@@ -44,6 +44,10 @@ export default function SpaceScreen() {
   const importBackup = useAppStore((s) => s.importBackup);
   const setWidgetPreviewOpen = useAppStore((s) => s.setWidgetPreviewOpen);
   const setRecapOpen = useAppStore((s) => s.setRecapOpen);
+  const setInsightsOpen = useAppStore((s) => s.setInsightsOpen);
+  const setMembersModalOpen = useAppStore((s) => s.setMembersModalOpen);
+  const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const trashedCount = useAppStore((s) => (s.trashedBySpace[s.activeSpaceId] ?? []).length);
   const setLocalUserName = useAppStore((s) => s.setLocalUserName);
   const renameActiveSpace = useAppStore((s) => s.renameActiveSpace);
   const deleteSpace = useAppStore((s) => s.deleteSpace);
@@ -209,6 +213,21 @@ export default function SpaceScreen() {
               </Text>
             </View>
           ) : null}
+
+          <Pressable
+            onPress={() => setMembersModalOpen(true)}
+            style={[styles.row, { borderTopWidth: 1, borderTopColor: colors.separator }]}
+          >
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Kelola Anggota & Ulang Tahun
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                Atur daftar anggota lokal & countdown ulang tahun otomatis
+              </Text>
+            </View>
+            <Users size={15} color={spaceTheme.accent} />
+          </Pressable>
         </GlassSurface>
 
         {/* Customization & Quality */}
@@ -374,6 +393,38 @@ export default function SpaceScreen() {
               </Text>
             </View>
             <ChevronRight size={16} color={colors.tertiary} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setInsightsOpen(true)}
+            style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}
+          >
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Statistik & Kilas Balik (Insights)
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                Streak terbaik, sorotan wajah, lokasi & mood terbanyak
+              </Text>
+            </View>
+            <BarChart3 size={15} color={spaceTheme.accent} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setTrashModalOpen(true)}
+            style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}
+          >
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Baru Dihapus (Sampah 30 Hari)
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                Pulihkan foto terhapus atau bersihkan permanen
+              </Text>
+            </View>
+            <Text style={[styles.storageVal, { color: trashedCount > 0 ? spaceTheme.accent : colors.secondary, fontFamily: fonts.bold }]}>
+              {trashedCount} foto
+            </Text>
           </Pressable>
 
           <View style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}>

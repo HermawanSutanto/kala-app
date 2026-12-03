@@ -4,7 +4,7 @@ import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronRight, LayoutGrid, MapPin, Search, X } from 'lucide-react-native';
+import { BarChart3, ChevronRight, LayoutGrid, MapPin, Play, Search, X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
@@ -14,7 +14,7 @@ import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
-import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
+import { MOOD_TAGS, SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import { filterArchivePhotos } from '@/utils/archive.utils';
 import { formatDayMonthShort, formatMonthYearShort } from '@/utils/date.utils';
 import { getPhotoContentPosition } from '@/utils/face.utils';
@@ -35,6 +35,7 @@ export default function ArchiveScreen() {
   const archiveSenderFilter = useAppStore((s) => s.archiveSenderFilter);
   const archiveSearchQuery = useAppStore((s) => s.archiveSearchQuery);
   const archiveFaceFilter = useAppStore((s) => s.archiveFaceFilter);
+  const archiveMoodFilter = useAppStore((s) => s.archiveMoodFilter);
 
   const setArchiveView = useAppStore((s) => s.setArchiveView);
   const setArchiveMonthFilter = useAppStore((s) => s.setArchiveMonthFilter);
@@ -42,8 +43,11 @@ export default function ArchiveScreen() {
   const setArchiveSenderFilter = useAppStore((s) => s.setArchiveSenderFilter);
   const setArchiveSearchQuery = useAppStore((s) => s.setArchiveSearchQuery);
   const setArchiveFaceFilter = useAppStore((s) => s.setArchiveFaceFilter);
+  const setArchiveMoodFilter = useAppStore((s) => s.setArchiveMoodFilter);
   const resetArchiveFilters = useAppStore((s) => s.resetArchiveFilters);
   const setRecapOpen = useAppStore((s) => s.setRecapOpen);
+  const setStoryOpen = useAppStore((s) => s.setStoryOpen);
+  const setInsightsOpen = useAppStore((s) => s.setInsightsOpen);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
 
   const monthOptions = useMemo(() => {
@@ -75,6 +79,7 @@ export default function ArchiveScreen() {
       senderFilter: archiveSenderFilter,
       searchQuery: archiveSearchQuery,
       faceFilter: archiveFaceFilter,
+      moodFilter: archiveMoodFilter,
     });
   }, [
     photos,
@@ -83,6 +88,7 @@ export default function ArchiveScreen() {
     archiveSenderFilter,
     archiveSearchQuery,
     archiveFaceFilter,
+    archiveMoodFilter,
     activeSpace?.type,
   ]);
 
@@ -106,13 +112,27 @@ export default function ArchiveScreen() {
             {activeSpace.name} · {photos.length} kenangan tersimpan
           </Text>
         </View>
-        <Pressable onPress={() => setRecapOpen(true)}>
-          <GlassSurface variant="pill" style={styles.recapPill}>
-            <Text style={[styles.recapPillText, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
-              Rekap
-            </Text>
-          </GlassSurface>
-        </Pressable>
+        <View style={styles.headerActions}>
+          {photos.length > 0 ? (
+            <Pressable onPress={() => setStoryOpen(true)}>
+              <GlassSurface variant="pill" style={styles.actionIconPill}>
+                <Play size={13} color={spaceTheme.accent} fill={spaceTheme.accent} />
+              </GlassSurface>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={() => setInsightsOpen(true)}>
+            <GlassSurface variant="pill" style={styles.actionIconPill}>
+              <BarChart3 size={14} color={spaceTheme.accent} />
+            </GlassSurface>
+          </Pressable>
+          <Pressable onPress={() => setRecapOpen(true)}>
+            <GlassSurface variant="pill" style={styles.recapPill}>
+              <Text style={[styles.recapPillText, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
+                Rekap
+              </Text>
+            </GlassSurface>
+          </Pressable>
+        </View>
       </View>
 
       <SegmentedControl
@@ -219,6 +239,14 @@ export default function ArchiveScreen() {
             setArchiveFaceFilter(archiveFaceFilter === 'smiles' ? 'all' : 'smiles')
           }
         />
+        {MOOD_TAGS.map((m) => (
+          <FilterChip
+            key={m.id}
+            label={`${m.emoji} ${m.label}`}
+            active={archiveMoodFilter === m.id}
+            onPress={() => setArchiveMoodFilter(archiveMoodFilter === m.id ? 'all' : m.id)}
+          />
+        ))}
       </ScrollView>
 
       {activeSpace.type === 'circle' && senders.length > 2 ? (
@@ -380,6 +408,17 @@ const styles = StyleSheet.create({
   recapPill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionIconPill: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   recapPillText: {
     fontSize: 12.5,

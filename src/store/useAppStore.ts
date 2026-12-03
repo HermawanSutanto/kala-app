@@ -24,6 +24,7 @@ import {
 import { syncLocalWidgetSnapshot } from '@/services/widgetBridge.service';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import {
+  formatDayMonthShort,
   formatTimeHHMM,
   getTodayDateKey,
   parseIsoDate,
@@ -43,10 +44,12 @@ import type {
   DateCategory,
   ImportantDate,
   OnThisDayMemory,
+  PapMoodTag,
   PapPhoto,
   PhotoLocation,
   ReactionEmoji,
   Space,
+  SpaceMember,
   SpaceMode,
   ThemePresetId,
 } from '@/types/domain.types';
@@ -63,6 +66,7 @@ interface AppState {
   spaces: Space[];
   activeSpaceId: string;
   photosBySpace: Record<string, PapPhoto[]>;
+  trashedBySpace: Record<string, PapPhoto[]>;
   datesBySpace: Record<string, ImportantDate[]>;
   onThisDayBySpace: Record<string, OnThisDayMemory | null>;
   storageBytes: number;
@@ -78,6 +82,7 @@ interface AppState {
   archiveSenderFilter: string;
   archiveSearchQuery: string;
   archiveFaceFilter: ArchiveFaceFilter;
+  archiveMoodFilter: PapMoodTag | 'all';
   selectedMapPhotoId: string | null;
   dismissedOnThisDay: boolean;
   lastAddedDateKey: string | null;
@@ -99,6 +104,11 @@ interface AppState {
   recapOpen: boolean;
   onThisDayOpen: boolean;
   widgetPreviewOpen: boolean;
+  storyOpen: boolean;
+  insightsOpen: boolean;
+  yearHeatmapOpen: boolean;
+  membersModalOpen: boolean;
+  trashModalOpen: boolean;
   streakReminderEnabled: boolean;
   hapticsEnabled: boolean;
   onboardingCompleted: boolean;
@@ -115,12 +125,14 @@ interface AppState {
   setActiveTab: (tab: AppTabKey) => void;
   setTabMinimized: (minimized: boolean) => void;
   shiftCalendarMonth: (delta: number) => void;
+  setCalendarMonthYear: (year: number, month: number) => void;
   setArchiveView: (mode: ArchiveViewMode) => void;
   setArchiveMonthFilter: (filter: string) => void;
   toggleArchiveSpecialOnly: () => void;
   setArchiveSenderFilter: (sender: string) => void;
   setArchiveSearchQuery: (query: string) => void;
   setArchiveFaceFilter: (filter: ArchiveFaceFilter) => void;
+  setArchiveMoodFilter: (filter: PapMoodTag | 'all') => void;
   resetArchiveFilters: () => void;
   setSelectedMapPhotoId: (photoId: string | null) => void;
 
@@ -129,6 +141,7 @@ interface AppState {
   renameActiveSpace: (name: string) => void;
   deleteSpace: (spaceId: string) => Promise<void>;
   setLocalUserName: (name: string) => void;
+  saveSpaceMembers: (members: SpaceMember[]) => Promise<void>;
   resetDemoDataToFreshSpace: () => Promise<void>;
   toggleDarkMode: () => void;
   setSpaceTheme: (themeId: ThemePresetId) => void;
@@ -146,13 +159,18 @@ interface AppState {
   setRecapOpen: (open: boolean) => void;
   setOnThisDayOpen: (open: boolean) => void;
   setWidgetPreviewOpen: (open: boolean) => void;
+  setStoryOpen: (open: boolean) => void;
+  setInsightsOpen: (open: boolean) => void;
+  setYearHeatmapOpen: (open: boolean) => void;
+  setMembersModalOpen: (open: boolean) => void;
+  setTrashModalOpen: (open: boolean) => void;
   dismissOnThisDay: () => void;
   jumpToTodayMonth: () => void;
 
   submitPap: (params: {
     spaceId: string;
     sourceUri: string | null;
-    sampleKey: 'coffee' | 'sunset' | 'dinner' | 'lunch' | 'campus' | 'concert';
+    sampleKey?: 'coffee' | 'sunset' | 'dinner' | 'lunch' | 'campus' | 'concert';
     caption: string;
     location: PhotoLocation | null;
     special: boolean;
@@ -162,14 +180,34 @@ interface AppState {
     focalY?: number;
     faceCount?: number;
     smileScore?: number;
+    moodTag?: PapMoodTag | null;
   }) => Promise<void>;
+  submitBatchPaps: (
+    items: {
+      spaceId: string;
+      sourceUri: string;
+      dateKey: string;
+      location: PhotoLocation | null;
+      focalX: number;
+      focalY: number;
+      faceCount: number;
+      smileScore: number;
+      caption?: string;
+    }[]
+  ) => Promise<number>;
   updatePapDetails: (params: {
     photoId: string;
     caption: string;
     location: PhotoLocation | null;
     sticker: string | null;
+    focalX?: number;
+    focalY?: number;
+    moodTag?: PapMoodTag | null;
   }) => void;
   deletePap: (photo: PapPhoto) => Promise<void>;
+  restoreTrashedPap: (photoId: string) => Promise<void>;
+  permanentlyDeleteTrashedPap: (photo: PapPhoto) => Promise<void>;
+  emptyTrashForActiveSpace: () => Promise<void>;
   toggleSpecial: (photoId: string) => void;
   toggleReaction: (photoId: string, emoji: ReactionEmoji) => void;
   addComment: (photoId: string, text: string) => void;
@@ -214,6 +252,21 @@ function syncWidgetForSpace(state: {
   });
 }
 
+function computeNextBirthdayIso(rawIso: string, today: Date = new Date()): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawIso)) return null;
+  const month = Number(rawIso.slice(5, 7));
+  const day = Number(rawIso.slice(8, 10));
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  let candidate = new Date(today.getFullYear(), month - 1, day);
+  if (candidate < todayMid) {
+    candidate = new Date(today.getFullYear() + 1, month - 1, day);
+  }
+  const mm = String(candidate.getMonth() + 1).padStart(2, '0');
+  const dd = String(candidate.getDate()).padStart(2, '0');
+  return `${candidate.getFullYear()}-${mm}-${dd}`;
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   isReady: false,
   darkMode: false,
@@ -221,6 +274,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   spaces: [],
   activeSpaceId: '',
   photosBySpace: {},
+  trashedBySpace: {},
   datesBySpace: {},
   onThisDayBySpace: {},
   storageBytes: 0,
@@ -235,6 +289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   archiveSenderFilter: 'all',
   archiveSearchQuery: '',
   archiveFaceFilter: 'all',
+  archiveMoodFilter: 'all',
   selectedMapPhotoId: null,
   dismissedOnThisDay: false,
   lastAddedDateKey: null,
@@ -254,6 +309,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   recapOpen: false,
   onThisDayOpen: false,
   widgetPreviewOpen: false,
+  storyOpen: false,
+  insightsOpen: false,
+  yearHeatmapOpen: false,
+  membersModalOpen: false,
+  trashModalOpen: false,
   streakReminderEnabled: false,
   hapticsEnabled: true,
   onboardingCompleted: true,
@@ -287,6 +347,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       await seedInitialDataIfEmpty();
     }
 
+    await photoRepository.purgeExpiredTrash(30);
+
     const spaces = spaceRepository.getAllSpaces();
     const savedActiveId = spaceRepository.getPreference('activeSpaceId');
     const savedDark = spaceRepository.getPreference('darkMode') === 'true';
@@ -299,11 +361,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       spaces.find((s) => s.id === savedActiveId)?.id ?? spaces[0]?.id ?? '';
 
     const photosBySpace: Record<string, PapPhoto[]> = {};
+    const trashedBySpace: Record<string, PapPhoto[]> = {};
     const datesBySpace: Record<string, ImportantDate[]> = {};
     const onThisDayBySpace: Record<string, OnThisDayMemory | null> = {};
 
     for (const sp of spaces) {
       photosBySpace[sp.id] = photoRepository.getPhotosBySpace(sp.id);
+      trashedBySpace[sp.id] = photoRepository.getTrashedPhotos(sp.id);
       datesBySpace[sp.id] = dateRepository.getDatesBySpace(sp.id);
       onThisDayBySpace[sp.id] = photoRepository.getOnThisDayMemory(sp.id);
     }
@@ -320,6 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       spaces,
       activeSpaceId,
       photosBySpace,
+      trashedBySpace,
       datesBySpace,
       onThisDayBySpace,
       storageBytes,
@@ -368,6 +433,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const next = shiftMonth(state.calYear, state.calMonth, delta);
       return { calYear: next.year, calMonth: next.month };
     }),
+  setCalendarMonthYear: (year, month) => set({ calYear: year, calMonth: month }),
 
   setArchiveView: (mode) => set({ archiveView: mode }),
   setArchiveMonthFilter: (filter) =>
@@ -384,6 +450,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ archiveSearchQuery: query, selectedMapPhotoId: null, tabMinimized: false }),
   setArchiveFaceFilter: (filter) =>
     set({ archiveFaceFilter: filter, selectedMapPhotoId: null, tabMinimized: false }),
+  setArchiveMoodFilter: (filter) =>
+    set({ archiveMoodFilter: filter, selectedMapPhotoId: null, tabMinimized: false }),
   resetArchiveFilters: () =>
     set({
       archiveMonthFilter: 'all',
@@ -391,6 +459,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       archiveSenderFilter: 'all',
       archiveSearchQuery: '',
       archiveFaceFilter: 'all',
+      archiveMoodFilter: 'all',
       selectedMapPhotoId: null,
       tabMinimized: false,
     }),
@@ -423,6 +492,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => {
       const spaces = [...state.spaces, created];
       const photosBySpace = { ...state.photosBySpace, [created.id]: [] };
+      const trashedBySpace = { ...state.trashedBySpace, [created.id]: [] };
       const datesBySpace = { ...state.datesBySpace, [created.id]: [] };
       const onThisDayBySpace = { ...state.onThisDayBySpace, [created.id]: null };
       syncWidgetForSpace({ spaces, activeSpaceId: created.id, photosBySpace, datesBySpace });
@@ -430,6 +500,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         spaces,
         activeSpaceId: created.id,
         photosBySpace,
+        trashedBySpace,
         datesBySpace,
         onThisDayBySpace,
         createSpaceOpen: false,
@@ -509,6 +580,74 @@ export const useAppStore = create<AppState>((set, get) => ({
     spaceRepository.setLocalUserName(trimmed);
     set({ localUserName: trimmed });
     get().showToast(`Nama profil diubah menjadi "${trimmed}"`);
+  },
+
+  saveSpaceMembers: async (members) => {
+    const state = get();
+    const space = state.spaces.find((s) => s.id === state.activeSpaceId);
+    if (!space) return;
+
+    const cleaned = members
+      .slice(0, space.memberCap)
+      .map((m) => ({
+        ...m,
+        name: m.name.trim() || 'Anggota',
+        birthdayLabel: m.birthdayIso ? formatDayMonthShort(m.birthdayIso) : m.birthdayLabel ?? null,
+      }));
+
+    spaceRepository.updateMembers(space.id, cleaned);
+
+    const existingDates = state.datesBySpace[space.id] ?? [];
+    for (const d of existingDates) {
+      if (d.autoBirthday && d.notificationId) {
+        await cancelScheduledReminder(d.notificationId);
+      }
+    }
+    dateRepository.deleteAutoBirthdayDates(space.id);
+
+    const manualDates = existingDates.filter((d) => !d.autoBirthday);
+    const createdAutoDates: ImportantDate[] = [];
+    for (const member of cleaned) {
+      if (!member.birthdayIso) continue;
+      const nextIso = computeNextBirthdayIso(member.birthdayIso);
+      if (!nextIso) continue;
+      const title = `Ulang Tahun ${member.name}`;
+      const notifId = await scheduleDateReminderH1({
+        dateId: `${space.id}-bday-${member.id}`,
+        title,
+        dateIso: nextIso,
+        spaceName: space.name,
+      });
+      createdAutoDates.push(
+        dateRepository.createDate({
+          spaceId: space.id,
+          title,
+          dateIso: nextIso,
+          category: 'Ulang Tahun',
+          reminderEnabled: true,
+          notificationId: notifId,
+          autoBirthday: true,
+        })
+      );
+    }
+
+    const nextDates = [...manualDates, ...createdAutoDates].sort((a, b) =>
+      a.dateIso.localeCompare(b.dateIso)
+    );
+
+    set((prev) => {
+      const spaces = prev.spaces.map((s) =>
+        s.id === space.id ? { ...s, members: cleaned } : s
+      );
+      const datesBySpace = { ...prev.datesBySpace, [space.id]: nextDates };
+      syncWidgetForSpace({ ...prev, spaces, datesBySpace });
+      return {
+        spaces,
+        datesBySpace,
+        membersModalOpen: false,
+      };
+    });
+    get().showToast('Daftar anggota & ulang tahun otomatis diperbarui');
   },
 
   resetDemoDataToFreshSpace: async () => {
@@ -626,6 +765,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRecapOpen: (open) => set({ recapOpen: open }),
   setOnThisDayOpen: (open) => set({ onThisDayOpen: open }),
   setWidgetPreviewOpen: (open) => set({ widgetPreviewOpen: open }),
+  setStoryOpen: (open) => set({ storyOpen: open }),
+  setInsightsOpen: (open) => set({ insightsOpen: open }),
+  setYearHeatmapOpen: (open) => set({ yearHeatmapOpen: open }),
+  setMembersModalOpen: (open) => set({ membersModalOpen: open }),
+  setTrashModalOpen: (open) => set({ trashModalOpen: open }),
   dismissOnThisDay: () => set({ dismissedOnThisDay: true }),
   jumpToTodayMonth: () => {
     const now = new Date();
@@ -635,7 +779,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   submitPap: async ({
     spaceId,
     sourceUri,
-    sampleKey,
+    sampleKey = 'coffee',
     caption,
     location,
     special,
@@ -645,6 +789,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     focalY = 0.5,
     faceCount = 0,
     smileScore = 0,
+    moodTag = null,
   }) => {
     const state = get();
     const targetSpace = state.spaces.find((s) => s.id === spaceId);
@@ -699,6 +844,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       focalY,
       faceCount,
       smileScore,
+      moodTag,
       syncStatus: 'local_only',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -763,20 +909,137 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, 1000);
   },
 
-  updatePapDetails: ({ photoId, caption, location, sticker }) => {
+  submitBatchPaps: async (items) => {
+    if (items.length === 0) return 0;
+    const state = get();
+    const targetSpace = state.spaces.find((s) => s.id === items[0]!.spaceId);
+    if (!targetSpace) return 0;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const todayKey = getTodayDateKey(now);
+    const createdPhotos: PapPhoto[] = [];
+    let runningStreak = targetSpace.streakDays;
+    const runningDateKeys = (state.photosBySpace[targetSpace.id] ?? []).map((p) => p.dateKey);
+
+    for (const item of items) {
+      const photoId = generateUuid();
+      const savedFile = await saveProcessedPhoto({
+        sourceUri: item.sourceUri,
+        spaceId: targetSpace.id,
+        photoId,
+        hdQuality: targetSpace.hdQuality,
+        stripExif: item.location === null,
+      });
+
+      const effectiveDate = /^\d{4}-\d{2}-\d{2}$/.test(item.dateKey) ? item.dateKey : todayKey;
+      const newPhoto: PapPhoto = {
+        id: photoId,
+        spaceId: targetSpace.id,
+        dateKey: effectiveDate,
+        senderId: targetSpace.members[0]?.id ?? 'local-user',
+        senderName: state.localUserName || 'Kamu',
+        capturedAt: nowIso,
+        timeLabel: formatTimeHHMM(now),
+        localPath: savedFile.relativePath,
+        remoteUrl: null,
+        caption: item.caption?.trim() || 'Impor kenangan',
+        location: item.location,
+        special: false,
+        sticker: null,
+        qualityMode: savedFile.qualityMode,
+        sizeBytes: savedFile.sizeBytes,
+        sizeLabel: savedFile.sizeLabel,
+        reactions: { '❤️': 0, '😂': 0, '🔥': 0, '🥹': 0 },
+        myReacts: [],
+        comments: [],
+        focalX: item.focalX,
+        focalY: item.focalY,
+        faceCount: item.faceCount,
+        smileScore: item.smileScore,
+        moodTag: null,
+        syncStatus: 'local_only',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+
+      photoRepository.insertPhoto(newPhoto);
+      createdPhotos.push(newPhoto);
+      runningStreak = computeNextStreakAfterAdd(
+        runningStreak,
+        runningDateKeys,
+        effectiveDate,
+        todayKey
+      );
+      runningDateKeys.push(effectiveDate);
+    }
+
+    spaceRepository.updateStreak(targetSpace.id, runningStreak);
+    const updatedStorageBytes = await calculateLocalPhotosStorageBytes();
+    const latestImported = createdPhotos[0]!;
+    const latestParsed = parseIsoDate(latestImported.dateKey) ?? now;
+
+    set((prev) => {
+      const prevPhotos = prev.photosBySpace[targetSpace.id] ?? [];
+      const photosBySpace = {
+        ...prev.photosBySpace,
+        [targetSpace.id]: [...createdPhotos, ...prevPhotos],
+      };
+      const spaces = prev.spaces.map((s) =>
+        s.id === targetSpace.id ? { ...s, streakDays: runningStreak } : s
+      );
+      syncWidgetForSpace({
+        spaces,
+        activeSpaceId: targetSpace.id,
+        photosBySpace,
+        datesBySpace: prev.datesBySpace,
+      });
+      return {
+        spaces,
+        activeSpaceId: targetSpace.id,
+        photosBySpace,
+        storageBytes: updatedStorageBytes,
+        activeTab: 'calendar',
+        calYear: latestParsed.getFullYear(),
+        calMonth: latestParsed.getMonth() + 1,
+        composerOpen: false,
+        composerPrefillPrompt: '',
+        composerDateKey: null,
+      };
+    });
+
+    triggerHaptic('success');
+    get().triggerConfetti();
+    get().showToast(`${createdPhotos.length} foto berhasil diimpor ke ${targetSpace.name}`);
+    return createdPhotos.length;
+  },
+
+  updatePapDetails: ({ photoId, caption, location, sticker, focalX, focalY, moodTag }) => {
     const { activeSpaceId } = get();
     const cleanedCaption = caption.trim() || 'PAP harian';
     photoRepository.updatePhotoDetails(photoId, {
       caption: cleanedCaption,
       location,
       sticker,
+      focalX,
+      focalY,
+      moodTag,
     });
     set((state) => {
       const photosBySpace = {
         ...state.photosBySpace,
         [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
           p.id === photoId
-            ? { ...p, caption: cleanedCaption, location, sticker }
+            ? {
+                ...p,
+                caption: cleanedCaption,
+                location,
+                sticker,
+                focalX: focalX ?? p.focalX,
+                focalY: focalY ?? p.focalY,
+                moodTag: moodTag !== undefined ? moodTag : p.moodTag,
+              }
             : p
         ),
       };
@@ -787,8 +1050,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deletePap: async (photo) => {
-    await photoRepository.deletePhoto(photo);
-    const storageBytes = await calculateLocalPhotosStorageBytes();
+    const deletedAt = photoRepository.softDeletePhoto(photo.id);
     const todayKey = getTodayDateKey();
 
     set((state) => {
@@ -796,6 +1058,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         (p) => p.id !== photo.id
       );
       const photosBySpace = { ...state.photosBySpace, [photo.spaceId]: nextList };
+      const trashedList = [{ ...photo, deletedAt }, ...(state.trashedBySpace[photo.spaceId] ?? [])];
+      const trashedBySpace = { ...state.trashedBySpace, [photo.spaceId]: trashedList };
+
       const space = state.spaces.find((s) => s.id === photo.spaceId);
       let spaces = state.spaces;
 
@@ -818,11 +1083,83 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         spaces,
         photosBySpace,
-        storageBytes,
+        trashedBySpace,
         photoStackTarget: null,
       };
     });
-    get().showToast('PAP dihapus dari penyimpanan lokal');
+    get().showToast('PAP dipindahkan ke Baru Dihapus (30 hari)');
+  },
+
+  restoreTrashedPap: async (photoId) => {
+    const { activeSpaceId, trashedBySpace } = get();
+    const target = (trashedBySpace[activeSpaceId] ?? []).find((p) => p.id === photoId);
+    if (!target) return;
+
+    photoRepository.restorePhoto(photoId);
+    const todayKey = getTodayDateKey();
+
+    set((state) => {
+      const nextTrashed = (state.trashedBySpace[activeSpaceId] ?? []).filter((p) => p.id !== photoId);
+      const restored: PapPhoto = { ...target, deletedAt: null };
+      const nextPhotos = [restored, ...(state.photosBySpace[activeSpaceId] ?? [])];
+      const space = state.spaces.find((s) => s.id === activeSpaceId);
+      let spaces = state.spaces;
+      if (space) {
+        const nextStreak = computeNextStreakAfterAdd(
+          space.streakDays,
+          (state.photosBySpace[activeSpaceId] ?? []).map((p) => p.dateKey),
+          restored.dateKey,
+          todayKey
+        );
+        if (nextStreak !== space.streakDays) {
+          spaceRepository.updateStreak(space.id, nextStreak);
+          spaces = state.spaces.map((s) =>
+            s.id === space.id ? { ...s, streakDays: nextStreak } : s
+          );
+        }
+      }
+      const photosBySpace = { ...state.photosBySpace, [activeSpaceId]: nextPhotos };
+      const trashedBySpaceNext = { ...state.trashedBySpace, [activeSpaceId]: nextTrashed };
+      syncWidgetForSpace({ ...state, spaces, photosBySpace });
+      return {
+        spaces,
+        photosBySpace,
+        trashedBySpace: trashedBySpaceNext,
+      };
+    });
+    get().showToast('PAP berhasil dipulihkan ke kalender');
+  },
+
+  permanentlyDeleteTrashedPap: async (photo) => {
+    await photoRepository.permanentlyDeletePhoto(photo);
+    const storageBytes = await calculateLocalPhotosStorageBytes();
+    set((state) => ({
+      storageBytes,
+      trashedBySpace: {
+        ...state.trashedBySpace,
+        [photo.spaceId]: (state.trashedBySpace[photo.spaceId] ?? []).filter(
+          (p) => p.id !== photo.id
+        ),
+      },
+    }));
+    get().showToast('Foto dihapus permanen dari perangkat');
+  },
+
+  emptyTrashForActiveSpace: async () => {
+    const { activeSpaceId, trashedBySpace } = get();
+    const items = trashedBySpace[activeSpaceId] ?? [];
+    for (const p of items) {
+      await photoRepository.permanentlyDeletePhoto(p);
+    }
+    const storageBytes = await calculateLocalPhotosStorageBytes();
+    set((state) => ({
+      storageBytes,
+      trashedBySpace: {
+        ...state.trashedBySpace,
+        [activeSpaceId]: [],
+      },
+    }));
+    get().showToast('Folder Baru Dihapus dikosongkan');
   },
 
   toggleSpecial: (photoId) => {
@@ -1119,6 +1456,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       archiveSenderFilter: 'all',
       archiveSearchQuery: '',
       archiveFaceFilter: 'all',
+      archiveMoodFilter: 'all',
       selectedMapPhotoId: photoId,
     }),
 

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
+import * as Linking from 'expo-linking';
 import { useFonts } from 'expo-font';
 import { PlusJakartaSans_500Medium } from '@expo-google-fonts/plus-jakarta-sans/500Medium';
 import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-sans/600SemiBold';
@@ -16,15 +17,43 @@ import { KalaSplashOverlay } from '@/components/feedback/KalaSplashOverlay';
 import { AmbientBackground } from '@/components/glass/AmbientBackground';
 import { GlassToast } from '@/components/glass/GlassToast';
 import { OnThisDayModal } from '@/features/calendar/OnThisDayModal';
+import { YearHeatmapModal } from '@/features/calendar/YearHeatmapModal';
 import { ComposerModal } from '@/features/composer/ComposerModal';
 import { AddDateModal } from '@/features/dates/AddDateModal';
+import { InsightsModal } from '@/features/insights/InsightsModal';
 import { WelcomeOnboardingScreen } from '@/features/onboarding/OnboardingModal';
 import { PhotoStackModal } from '@/features/photo-stack/PhotoStackModal';
 import { RecapModal } from '@/features/recap/RecapModal';
 import { CreateSpaceModal } from '@/features/spaces/CreateSpaceModal';
+import { MembersModal } from '@/features/spaces/MembersModal';
 import { SpaceSwitcherModal } from '@/features/spaces/SpaceSwitcherModal';
+import { MemoryStoryModal } from '@/features/stories/MemoryStoryModal';
+import { TrashModal } from '@/features/trash/TrashModal';
 import { WidgetPreviewModal } from '@/features/widgets/WidgetPreviewModal';
 import { useAppStore } from '@/store/useAppStore';
+
+function handleWidgetDeepLink(url: string) {
+  const parsed = Linking.parse(url);
+  const params = parsed.queryParams ?? {};
+  const action = typeof params.action === 'string' ? params.action : '';
+  const spaceId = typeof params.spaceId === 'string' ? params.spaceId : '';
+  const dateKey = typeof params.dateKey === 'string' ? params.dateKey : '';
+
+  const store = useAppStore.getState();
+  if (!store.isReady || !store.onboardingCompleted) return;
+
+  if (spaceId && store.spaces.some((s) => s.id === spaceId) && store.activeSpaceId !== spaceId) {
+    store.switchSpace(spaceId);
+  }
+
+  if (action === 'compose') {
+    store.setActiveTab('calendar');
+    store.openComposer();
+  } else if (action === 'open-photo' && dateKey) {
+    store.setActiveTab('calendar');
+    store.openPhotoStack(dateKey, 0);
+  }
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -44,6 +73,17 @@ export default function RootLayout() {
   }, [bootstrap]);
 
   const appReady = fontsLoaded && isReady;
+
+  useEffect(() => {
+    if (!appReady || !onboardingCompleted) return;
+    void Linking.getInitialURL().then((initial) => {
+      if (initial) handleWidgetDeepLink(initial);
+    });
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      handleWidgetDeepLink(url);
+    });
+    return () => sub.remove();
+  }, [appReady, onboardingCompleted]);
 
   return (
     <GestureHandlerRootView style={styles.flex}>
@@ -68,10 +108,15 @@ export default function RootLayout() {
                   {/* Global Floating Liquid Glass Sheets & Feedback */}
                   <SpaceSwitcherModal />
                   <CreateSpaceModal />
+                  <MembersModal />
                   <ComposerModal />
                   <PhotoStackModal />
                   <AddDateModal />
                   <RecapModal />
+                  <InsightsModal />
+                  <YearHeatmapModal />
+                  <MemoryStoryModal />
+                  <TrashModal />
                   <OnThisDayModal />
                   <WidgetPreviewModal />
                   <ConfettiOverlay />

@@ -1,4 +1,4 @@
-import type { ArchiveFaceFilter, PapPhoto, SpaceMode } from '@/types/domain.types';
+import type { ArchiveFaceFilter, PapMoodTag, PapPhoto, SpaceMode } from '@/types/domain.types';
 
 export interface ArchiveFilterParams {
   spaceType: SpaceMode;
@@ -7,6 +7,7 @@ export interface ArchiveFilterParams {
   senderFilter: string; // 'all' or senderName
   searchQuery?: string;
   faceFilter?: ArchiveFaceFilter;
+  moodFilter?: PapMoodTag | 'all';
 }
 
 export function filterArchivePhotos(
@@ -15,6 +16,7 @@ export function filterArchivePhotos(
 ): PapPhoto[] {
   const query = (params.searchQuery ?? '').trim().toLowerCase();
   const faceFilter = params.faceFilter ?? 'all';
+  const moodFilter = params.moodFilter ?? 'all';
 
   return photos
     .filter((p) => {
@@ -38,6 +40,9 @@ export function filterArchivePhotos(
         return false;
       }
       if (faceFilter === 'smiles' && (p.smileScore ?? 0) < 0.65) {
+        return false;
+      }
+      if (moodFilter !== 'all' && p.moodTag !== moodFilter) {
         return false;
       }
       if (query.length > 0) {
