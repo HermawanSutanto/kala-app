@@ -61,6 +61,7 @@ export const localBackupSchema = z.object({
     darkMode: z.boolean(),
     activeSpaceId: z.string(),
     streakReminderEnabled: z.boolean().optional(),
+    hapticsEnabled: z.boolean().optional(),
   }),
   spaces: z.array(
     z.object({

@@ -205,12 +205,20 @@ export default function CalendarScreen() {
       {/* Visual Calendar Card */}
       <GlassSurface variant="card" style={styles.calCard}>
         <View style={styles.calHeader}>
-          <View>
-            <Text style={[styles.calMonth, { color: colors.ink, fontFamily: fonts.bold }]}>
+          <View style={styles.calTitleBlock}>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.calMonth, { color: colors.ink, fontFamily: fonts.bold }]}
+            >
               {formatMonthYearLabel(calYear, calMonth)}
             </Text>
-            <Text style={[styles.calSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-              {totalInMonth} PAP tersimpan · Ketuk foto untuk melihat
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.calSub, { color: colors.secondary, fontFamily: fonts.medium }]}
+            >
+              {totalInMonth} PAP · Ketuk foto untuk melihat
             </Text>
           </View>
           <View style={styles.calNav}>
@@ -407,8 +415,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 4,
     marginBottom: 12,
+  },
+  calTitleBlock: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 4,
   },
   calMonth: {
     fontSize: 17,
@@ -422,6 +436,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   todayPillBtn: {
     paddingHorizontal: 10,

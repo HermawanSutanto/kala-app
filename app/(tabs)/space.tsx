@@ -37,6 +37,8 @@ export default function SpaceScreen() {
   const setSpaceFrame = useAppStore((s) => s.setSpaceFrame);
   const toggleSpaceHd = useAppStore((s) => s.toggleSpaceHd);
   const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
+  const hapticsEnabled = useAppStore((s) => s.hapticsEnabled);
+  const toggleHapticsEnabled = useAppStore((s) => s.toggleHapticsEnabled);
   const toggleStreakReminder = useAppStore((s) => s.toggleStreakReminder);
   const exportBackup = useAppStore((s) => s.exportBackup);
   const importBackup = useAppStore((s) => s.importBackup);
@@ -301,6 +303,22 @@ export default function SpaceScreen() {
               value={darkMode}
               onValueChange={toggleDarkMode}
               accessibilityLabel="Aktifkan mode gelap"
+            />
+          </View>
+
+          <View style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}>
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Getar & Haptic Feedback
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                {hapticsEnabled ? 'Aktif saat mengetuk & mengirim PAP' : 'Nonaktif'}
+              </Text>
+            </View>
+            <IosSwitch
+              value={hapticsEnabled}
+              onValueChange={toggleHapticsEnabled}
+              accessibilityLabel="Aktifkan getar haptic feedback"
             />
           </View>
 

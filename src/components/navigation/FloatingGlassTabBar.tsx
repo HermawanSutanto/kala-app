@@ -273,11 +273,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderRadius: 999,
-    elevation: 2,
-    shadowColor: '#121216',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
   },
   tabButton: {
     height: 50,

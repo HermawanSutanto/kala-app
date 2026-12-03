@@ -1,5 +1,12 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Image } from 'expo-image';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 
@@ -12,12 +19,22 @@ import {
 } from '@/services/recapExport.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
-import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import { formatMonthYearLabel, getMonthPrefix } from '@/utils/date.utils';
 import { getPhotoContentPosition, scorePhotoForRecap } from '@/utils/face.utils';
 
 export function RecapModal() {
   const visible = useAppStore((s) => s.recapOpen);
+  const calYear = useAppStore((s) => s.calYear);
+  const calMonth = useAppStore((s) => s.calMonth);
+  const activeSpaceId = useAppStore((s) => s.activeSpaceId);
+
+  if (!visible) return null;
+
+  return <RecapModalContent key={`${activeSpaceId}-${calYear}-${calMonth}`} />;
+}
+
+function RecapModalContent() {
+  const { width: windowWidth } = useWindowDimensions();
   const setVisible = useAppStore((s) => s.setRecapOpen);
   const calYear = useAppStore((s) => s.calYear);
   const calMonth = useAppStore((s) => s.calMonth);
@@ -41,6 +58,11 @@ export function RecapModal() {
   );
   const slots = Array.from({ length: 6 }, (_, idx) => displayPhotos[idx] ?? null);
   const monthLabel = formatMonthYearLabel(calYear, calMonth);
+
+  const gridWidth = Math.max(220, Math.min(windowWidth - 76, 420));
+  const slotGap = 6;
+  const slotW = Math.floor((gridWidth - slotGap * 2) / 3);
+  const slotH = Math.round((slotW * 4) / 3);
 
   const handleSavePoster = async () => {
     setBusy('poster');
@@ -107,7 +129,7 @@ export function RecapModal() {
 
   return (
     <GlassModalSheet
-      visible={visible}
+      visible
       onClose={() => setVisible(false)}
       title={`Rekap ${monthLabel}`}
       subtitle={`${activeSpace.name} · Kolase otomatis`}
@@ -128,21 +150,34 @@ export function RecapModal() {
               {monthLabel}
             </Text>
           </View>
-          <View style={styles.collageGrid}>
+          <View style={[styles.collageGrid, { gap: slotGap }]}>
             {slots.map((item, idx) => (
-              <View key={item ? item.id : `empty-${idx}`} style={styles.collageSlot}>
-                <Image
-                  source={
-                    item
-                      ? { uri: resolvePhotoUri(item.localPath) }
-                      : SAMPLE_PHOTO_ASSETS[idx % SAMPLE_PHOTO_ASSETS.length]!.asset
-                  }
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  contentPosition={
-                    item ? getPhotoContentPosition(item.focalX, item.focalY) : 'center'
-                  }
-                />
+              <View
+                key={item ? item.id : `empty-${idx}`}
+                style={[
+                  styles.collageSlot,
+                  {
+                    width: slotW,
+                    height: slotH,
+                    backgroundColor: colors.emptyCellBg,
+                  },
+                ]}
+              >
+                {item ? (
+                  <Image
+                    source={{ uri: resolvePhotoUri(item.localPath) }}
+                    style={{ width: slotW, height: slotH }}
+                    contentFit="cover"
+                    contentPosition={getPhotoContentPosition(item.focalX, item.focalY)}
+                    cachePolicy="memory-disk"
+                  />
+                ) : (
+                  <View style={styles.emptySlotInner}>
+                    <Text style={[styles.emptySlotText, { color: colors.tertiary, fontFamily: fonts.medium }]}>
+                      PAP {idx + 1}
+                    </Text>
+                  </View>
+                )}
               </View>
             ))}
           </View>
@@ -225,15 +260,19 @@ const styles = StyleSheet.create({
   collageGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 5,
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
   collageSlot: {
-    width: '31.8%',
-    aspectRatio: 3 / 4,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#1C1C1E',
+  },
+  emptySlotInner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptySlotText: {
+    fontSize: 10.5,
   },
   actionsRow: {
     flexDirection: 'row',

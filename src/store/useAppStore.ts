@@ -29,7 +29,7 @@ import {
   parseIsoDate,
   shiftMonth,
 } from '@/utils/date.utils';
-import { triggerHaptic } from '@/utils/haptics.utils';
+import { setHapticsEnabled, triggerHaptic } from '@/utils/haptics.utils';
 import { generateUuid } from '@/utils/id.utils';
 import {
   computeNextStreakAfterAdd,
@@ -100,6 +100,7 @@ interface AppState {
   onThisDayOpen: boolean;
   widgetPreviewOpen: boolean;
   streakReminderEnabled: boolean;
+  hapticsEnabled: boolean;
   onboardingCompleted: boolean;
 
   // Actions
@@ -133,6 +134,7 @@ interface AppState {
   setSpaceTheme: (themeId: ThemePresetId) => void;
   setSpaceFrame: (frameStyle: CalendarFrameStyle) => void;
   toggleSpaceHd: () => void;
+  toggleHapticsEnabled: () => void;
 
   openComposer: (prefillPrompt?: string, dateKey?: string | null) => void;
   closeComposer: () => void;
@@ -253,6 +255,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   onThisDayOpen: false,
   widgetPreviewOpen: false,
   streakReminderEnabled: false,
+  hapticsEnabled: true,
   onboardingCompleted: true,
 
   bootstrap: async () => {
@@ -289,6 +292,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const savedDark = spaceRepository.getPreference('darkMode') === 'true';
     const streakReminderEnabled =
       spaceRepository.getPreference('streakReminderEnabled') === 'true';
+    const hapticsPref = spaceRepository.getPreference('hapticsEnabled') !== 'false';
+    setHapticsEnabled(hapticsPref);
     const localUserName = spaceRepository.getLocalUserName();
     const activeSpaceId =
       spaces.find((s) => s.id === savedActiveId)?.id ?? spaces[0]?.id ?? '';
@@ -310,6 +315,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       onboardingCompleted: true,
       darkMode: savedDark,
       streakReminderEnabled,
+      hapticsEnabled: hapticsPref,
       localUserName,
       spaces,
       activeSpaceId,
@@ -555,6 +561,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       spaceRepository.setPreference('darkMode', next ? 'true' : 'false');
       return { darkMode: next };
     }),
+
+  toggleHapticsEnabled: () => {
+    const next = !get().hapticsEnabled;
+    spaceRepository.setPreference('hapticsEnabled', next ? 'true' : 'false');
+    setHapticsEnabled(next);
+    set({ hapticsEnabled: next });
+    if (next) {
+      triggerHaptic('light');
+    }
+    get().showToast(next ? 'Getar & haptic feedback aktif' : 'Getar & haptic feedback dimatikan');
+  },
 
   setSpaceTheme: (themeId) => {
     const { activeSpaceId } = get();

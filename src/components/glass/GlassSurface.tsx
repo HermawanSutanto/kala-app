@@ -48,9 +48,7 @@ export function GlassSurface({
           backgroundColor: tintColor ?? defaultBg,
           borderColor: colors.glassBorder,
           borderRadius: defaultRadius,
-          shadowColor: colors.shadowColor,
         },
-        variant === 'sheet' || variant === 'pill' ? styles.elevatedShadow : styles.softShadow,
         style,
       ]}
     >
@@ -77,17 +75,5 @@ const styles = StyleSheet.create({
   base: {
     borderWidth: 1,
     overflow: 'hidden',
-  },
-  elevatedShadow: {
-    elevation: 8,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-  },
-  softShadow: {
-    elevation: 3,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
   },
 });

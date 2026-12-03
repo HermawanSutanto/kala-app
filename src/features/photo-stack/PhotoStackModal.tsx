@@ -20,11 +20,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
-import { MapPin, Pencil, Share2, Trash2, X } from 'lucide-react-native';
+import { MapPin, Maximize2, Pencil, Share2, Trash2, X } from 'lucide-react-native';
 
+import { ReactionFloatOverlay } from '@/components/feedback/ReactionFloatOverlay';
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { FullScreenImageModal } from '@/components/ui/FullScreenImageModal';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import {
   savePhotoCardToGallery,
@@ -42,8 +44,9 @@ import {
 import { formatIndonesianDate } from '@/utils/date.utils';
 import { getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
 import { triggerHaptic } from '@/utils/haptics.utils';
+import { getActiveReactionEmojis } from '@/utils/reaction.utils';
 import { createCommentSchema } from '@/utils/validation.schemas';
-import type { PhotoLocation } from '@/types/domain.types';
+import type { PhotoLocation, ReactionEmoji } from '@/types/domain.types';
 
 export function PhotoStackModal() {
   const target = useAppStore((s) => s.photoStackTarget);
@@ -90,13 +93,20 @@ function PhotoStackModalContent({
   }, [photos, dateKey]);
 
   const initialClamped = Math.max(0, Math.min(initialIndex, Math.max(0, dayPhotos.length - 1)));
+  const initialActiveReacts = dayPhotos[initialClamped]
+    ? getActiveReactionEmojis(dayPhotos[initialClamped])
+    : [];
   const [currentIdx, setCurrentIdx] = useState(initialClamped);
+  const [stageWidth, setStageWidth] = useState(300);
+  const [reactBurstNonce, setReactBurstNonce] = useState(initialActiveReacts.length > 0 ? 1 : 0);
+  const [reactBurstEmojis, setReactBurstEmojis] = useState<ReactionEmoji[]>(initialActiveReacts);
   const [commentText, setCommentText] = useState('');
   const [editingPap, setEditingPap] = useState(false);
   const [editCaption, setEditCaption] = useState('');
   const [editLocation, setEditLocation] = useState<PhotoLocation | null>(null);
   const [editSticker, setEditSticker] = useState<string | null>(null);
   const [fitFull, setFitFull] = useState(true);
+  const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
   const [shareBusy, setShareBusy] = useState<'share' | 'save' | null>(null);
   const cardShotRef = useRef<ViewShotRef>(null);
@@ -110,9 +120,17 @@ function PhotoStackModalContent({
     if (dayPhotos.length <= 1) return;
     triggerHaptic('light');
     setEditingPap(false);
-    setCurrentIdx((prev) =>
-      dir > 0 ? (prev + 1) % dayPhotos.length : (prev - 1 + dayPhotos.length) % dayPhotos.length
-    );
+    const nextIdx =
+      dir > 0
+        ? (safeIdx + 1) % dayPhotos.length
+        : (safeIdx - 1 + dayPhotos.length) % dayPhotos.length;
+    setCurrentIdx(nextIdx);
+    const nextPhoto = dayPhotos[nextIdx];
+    const nextActive = nextPhoto ? getActiveReactionEmojis(nextPhoto) : [];
+    if (nextActive.length > 0) {
+      setReactBurstEmojis(nextActive);
+      setReactBurstNonce((n) => n + 1);
+    }
     translateX.set(0);
   };
 
@@ -136,6 +154,17 @@ function PhotoStackModalContent({
         translateX.set(withSpring(0, { damping: 16, stiffness: 200 }));
       }
     });
+
+  const tapGesture = Gesture.Tap()
+    .enabled(!editingPap)
+    .maxDuration(250)
+    .onEnd((_e, success) => {
+      if (success) {
+        runOnJS(setFullScreenOpen)(true);
+      }
+    });
+
+  const stageGesture = Gesture.Exclusive(panGesture, tapGesture);
 
   const cardAnimStyle = useAnimatedStyle(() => ({
     transform: [
@@ -229,7 +258,8 @@ function PhotoStackModalContent({
   const faceLabel = getFaceSmartLabel(photo.faceCount ?? 0, photo.smileScore ?? 0);
 
   return (
-    <GlassModalSheet
+    <>
+      <GlassModalSheet
       visible={Boolean(target)}
       onClose={closePhotoStack}
       title={formatIndonesianDate(target.dateKey)}
@@ -461,7 +491,13 @@ function PhotoStackModalContent({
       ) : null}
 
       {/* Layered Stack Stage */}
-      <View style={styles.stackStage}>
+      <View
+        style={styles.stackStage}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0) setStageWidth(w);
+        }}
+      >
         {dayPhotos.length > 2 ? (
           <View
             style={[
@@ -479,7 +515,7 @@ function PhotoStackModalContent({
           />
         ) : null}
 
-        <GestureDetector gesture={panGesture}>
+        <GestureDetector gesture={stageGesture}>
           <Animated.View style={[styles.stackCard, cardAnimStyle]}>
             <Image
               source={{ uri: resolvePhotoUri(photo.localPath) }}
@@ -505,11 +541,15 @@ function PhotoStackModalContent({
                     {fitFull ? 'Penuh' : 'Auto-Fokus'}
                   </Text>
                 </Pressable>
-                <View style={styles.metaBadge}>
-                  <Text style={[styles.metaBadgeText, { fontFamily: fonts.semiBold }]}>
-                    {photo.sizeLabel}
-                  </Text>
-                </View>
+                <Pressable
+                  onPress={() => setFullScreenOpen(true)}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Buka foto layar penuh"
+                  style={styles.expandBadge}
+                >
+                  <Maximize2 size={13} color="#FFFFFF" />
+                </Pressable>
               </View>
             </View>
             <LinearGradient
@@ -527,6 +567,11 @@ function PhotoStackModalContent({
             </LinearGradient>
           </Animated.View>
         </GestureDetector>
+        <ReactionFloatOverlay
+          emojis={reactBurstEmojis}
+          burstNonce={reactBurstNonce}
+          stageWidth={stageWidth}
+        />
       </View>
 
       {dayPhotos.length > 1 ? (
@@ -565,6 +610,10 @@ function PhotoStackModalContent({
               onPress={() => {
                 triggerHaptic('light');
                 toggleReaction(photo.id, em);
+                if (!active) {
+                  setReactBurstEmojis([em]);
+                  setReactBurstNonce((n) => n + 1);
+                }
               }}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
@@ -650,6 +699,16 @@ function PhotoStackModalContent({
         </Pressable>
       </View>
     </GlassModalSheet>
+
+    <FullScreenImageModal
+      visible={fullScreenOpen}
+      uri={resolvePhotoUri(photo.localPath)}
+      title={formatIndonesianDate(photo.dateKey)}
+      subtitle={`${photo.senderName} · ${photo.timeLabel} · ${photo.sizeLabel}`}
+      caption={photo.caption}
+      onClose={() => setFullScreenOpen(false)}
+    />
+    </>
   );
 }
 
@@ -754,11 +813,6 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     overflow: 'hidden',
     backgroundColor: '#141416',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 18,
     justifyContent: 'space-between',
   },
   topMetaRow: {
@@ -772,6 +826,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+  },
+  expandBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(20, 20, 24, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   faceMetaText: {
     color: '#FFD166',

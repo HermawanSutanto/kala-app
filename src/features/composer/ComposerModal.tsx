@@ -16,6 +16,7 @@ import { Camera, ImagePlus, MapPin, Sparkles } from 'lucide-react-native';
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { FullScreenImageModal } from '@/components/ui/FullScreenImageModal';
 import { IosSwitch } from '@/components/ui/IosSwitch';
 import {
   detectFacesOnImage,
@@ -82,6 +83,7 @@ function ComposerModalContent({
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
   const [previewFull, setPreviewFull] = useState(false);
+  const [fullScreenPreview, setFullScreenPreview] = useState(false);
   const [analyzingFace, setAnalyzingFace] = useState(false);
   const [faceMeta, setFaceMeta] = useState<FaceDetectionResult>({
     faceCount: 0,
@@ -267,7 +269,8 @@ function ComposerModalContent({
   };
 
   return (
-    <GlassModalSheet
+    <>
+      <GlassModalSheet
       visible={visible}
       onClose={closeComposer}
       title="Kirim Daily PAP"
@@ -325,16 +328,23 @@ function ComposerModalContent({
 
       {/* Camera / Photo Preview */}
       <View style={styles.previewBox}>
-        <Image
-          source={pickedUri ? { uri: pickedUri } : activeSample.asset}
+        <Pressable
+          onPress={() => setFullScreenPreview(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Lihat pratinjau foto layar penuh"
           style={StyleSheet.absoluteFill}
-          contentFit={previewFull ? 'contain' : 'cover'}
-          contentPosition={
-            pickedUri && !previewFull
-              ? getPhotoContentPosition(faceMeta.focalX, faceMeta.focalY)
-              : 'center'
-          }
-        />
+        >
+          <Image
+            source={pickedUri ? { uri: pickedUri } : activeSample.asset}
+            style={StyleSheet.absoluteFill}
+            contentFit={previewFull ? 'contain' : 'cover'}
+            contentPosition={
+              pickedUri && !previewFull
+                ? getPhotoContentPosition(faceMeta.focalX, faceMeta.focalY)
+                : 'center'
+            }
+          />
+        </Pressable>
         {analyzingFace || (pickedUri && faceMeta.faceCount > 0) ? (
           <View style={styles.faceStatusBadge}>
             <Sparkles size={11} color="#FFD166" />
@@ -564,6 +574,17 @@ function ComposerModalContent({
         )}
       </Pressable>
     </GlassModalSheet>
+
+    <FullScreenImageModal
+      visible={fullScreenPreview}
+      uri={pickedUri}
+      assetSource={pickedUri ? null : activeSample.asset}
+      title={targetSpace.name}
+      subtitle="Pratinjau foto utuh"
+      caption={caption}
+      onClose={() => setFullScreenPreview(false)}
+    />
+    </>
   );
 }
 

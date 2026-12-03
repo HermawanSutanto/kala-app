@@ -57,6 +57,7 @@ export async function exportLocalBackupFile(): Promise<{ ok: boolean; reason?: s
       darkMode: spaceRepository.getPreference('darkMode') === 'true',
       activeSpaceId: spaceRepository.getPreference('activeSpaceId') ?? spaces[0]?.id ?? '',
       streakReminderEnabled: spaceRepository.getPreference('streakReminderEnabled') === 'true',
+      hapticsEnabled: spaceRepository.getPreference('hapticsEnabled') !== 'false',
     },
     spaces,
     photos,
@@ -168,6 +169,10 @@ export async function importLocalBackupFile(): Promise<{
   spaceRepository.setLocalUserName(data.preferences.localUserName);
   spaceRepository.setPreference('darkMode', data.preferences.darkMode ? 'true' : 'false');
   spaceRepository.setPreference('activeSpaceId', data.preferences.activeSpaceId);
+  spaceRepository.setPreference(
+    'hapticsEnabled',
+    data.preferences.hapticsEnabled === false ? 'false' : 'true'
+  );
   spaceRepository.setPreference('onboardingCompleted', 'true');
 
   if (data.preferences.streakReminderEnabled) {
