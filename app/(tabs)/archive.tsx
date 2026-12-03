@@ -13,6 +13,7 @@ import { PhotoMapView } from '@/features/photo-map/PhotoMapView';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
+import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { MOOD_TAGS, SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import { filterArchivePhotos } from '@/utils/archive.utils';
@@ -25,10 +26,12 @@ export default function ArchiveScreen() {
   const { handleScroll } = useScrollMinimizeTabBar();
   const { colors, spaceTheme, fonts } = useAppTheme();
 
+  const spaces = useAppStore((s) => s.spaces);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const photosBySpace = useAppStore((s) => s.photosBySpace);
   const archiveView = useAppStore((s) => s.archiveView);
   const archiveMonthFilter = useAppStore((s) => s.archiveMonthFilter);
   const archiveSpecialOnly = useAppStore((s) => s.archiveSpecialOnly);
@@ -49,6 +52,27 @@ export default function ArchiveScreen() {
   const setStoryOpen = useAppStore((s) => s.setStoryOpen);
   const setInsightsOpen = useAppStore((s) => s.setInsightsOpen);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
+
+  const spaceColorById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const sp of spaces) {
+      map[sp.id] = getSpaceThemePreset(sp.themeId).accent;
+    }
+    return map;
+  }, [spaces]);
+
+  const spaceNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const sp of spaces) {
+      map[sp.id] = sp.name;
+    }
+    return map;
+  }, [spaces]);
+
+  const photos = useMemo(() => {
+    if (!viewAllSpaces) return photosBySpace[activeSpace?.id ?? ''] ?? [];
+    return spaces.flatMap((sp) => photosBySpace[sp.id] ?? []);
+  }, [viewAllSpaces, spaces, photosBySpace, activeSpace?.id]);
 
   const monthOptions = useMemo(() => {
     const keys = new Set<string>();
@@ -74,6 +98,7 @@ export default function ArchiveScreen() {
   const filteredPhotos = useMemo(() => {
     return filterArchivePhotos(photos, {
       spaceType: activeSpace?.type ?? 'couple',
+      allowSenderFilter: viewAllSpaces,
       monthFilter: archiveMonthFilter,
       specialOnly: archiveSpecialOnly,
       senderFilter: archiveSenderFilter,
@@ -83,6 +108,7 @@ export default function ArchiveScreen() {
     });
   }, [
     photos,
+    viewAllSpaces,
     archiveMonthFilter,
     archiveSpecialOnly,
     archiveSenderFilter,
@@ -99,7 +125,7 @@ export default function ArchiveScreen() {
 
   if (!activeSpace) return null;
 
-  const coverThumb = photos[0] ? resolvePhotoUri(photos[0].localPath) : null;
+  const coverThumb = photos[0] ? resolvePhotoUri(photos[0].localPath, photos[0].remoteUrl) : null;
 
   const listHeader = (
     <View>
@@ -109,7 +135,7 @@ export default function ArchiveScreen() {
             Arsip Foto
           </Text>
           <Text style={[styles.sub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-            {activeSpace.name} · {photos.length} kenangan tersimpan
+            {viewAllSpaces ? 'Semua Ruang' : activeSpace.name} · {photos.length} kenangan tersimpan
           </Text>
         </View>
         <View style={styles.headerActions}>
@@ -249,7 +275,7 @@ export default function ArchiveScreen() {
         ))}
       </ScrollView>
 
-      {activeSpace.type === 'circle' && senders.length > 2 ? (
+      {(activeSpace.type === 'circle' || viewAllSpaces) && senders.length > 2 ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -280,7 +306,13 @@ export default function ArchiveScreen() {
         ]}
       >
         {listHeader}
-        <PhotoMapView photosWithLocation={photosWithLocation} />
+        <PhotoMapView
+          photosWithLocation={photosWithLocation}
+          allPhotos={photos}
+          viewAllSpaces={viewAllSpaces}
+          spaceColorById={spaceColorById}
+          spaceNameById={spaceNameById}
+        />
       </ScrollView>
     );
   }
@@ -324,6 +356,7 @@ export default function ArchiveScreen() {
             0,
             sameDayPhotos.findIndex((p) => p.id === item.id)
           );
+          const spaceAccent = spaceColorById[item.spaceId];
           return (
             <Pressable
               onPress={() => openPhotoStack(item.dateKey, idxInDay)}
@@ -332,15 +365,24 @@ export default function ArchiveScreen() {
                 { transform: [{ scale: pressed ? 0.96 : 1 }] },
               ]}
             >
-              <View style={styles.tile}>
+              <View
+                style={[
+                  styles.tile,
+                  viewAllSpaces && spaceAccent
+                    ? { borderWidth: 2.5, borderColor: spaceAccent }
+                    : null,
+                ]}
+              >
                 <Image
-                  source={{ uri: resolvePhotoUri(item.localPath) }}
+                  source={{ uri: resolvePhotoUri(item.localPath, item.remoteUrl) }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
                   contentPosition={getPhotoContentPosition(item.focalX, item.focalY)}
                   cachePolicy="memory-disk"
                 />
-                {(item.faceCount ?? 0) > 0 && !item.special ? (
+                {viewAllSpaces && spaceAccent ? (
+                  <View style={[styles.spaceCornerDot, { backgroundColor: spaceAccent }]} />
+                ) : (item.faceCount ?? 0) > 0 && !item.special ? (
                   <View style={styles.faceMiniBadge}>
                     <Text style={styles.faceMiniText}>
                       {item.smileScore >= 0.65 ? '😊' : item.faceCount >= 2 ? '👥' : '🙂'}
@@ -479,6 +521,16 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 999,
     backgroundColor: 'rgba(20, 20, 24, 0.56)',
+  },
+  spaceCornerDot: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
   faceMiniText: {
     fontSize: 10,

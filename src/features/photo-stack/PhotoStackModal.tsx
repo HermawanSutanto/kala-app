@@ -33,6 +33,7 @@ import {
   sharePhotoCardImage,
 } from '@/services/recapExport.service';
 import { useAppStore } from '@/store/useAppStore';
+import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
 import {
   JAKARTA_PLACES,
@@ -73,10 +74,19 @@ function PhotoStackModalContent({
 }) {
   const target = useAppStore((s) => s.photoStackTarget);
   const closePhotoStack = useAppStore((s) => s.closePhotoStack);
+  const spaces = useAppStore((s) => s.spaces);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const photosBySpace = useAppStore((s) => s.photosBySpace);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useMemo(
+    () =>
+      viewAllSpaces
+        ? spaces.flatMap((sp) => photosBySpace[sp.id] ?? [])
+        : photosBySpace[activeSpace?.id ?? ''] ?? [],
+    [viewAllSpaces, spaces, photosBySpace, activeSpace?.id]
+  );
   const toggleSpecial = useAppStore((s) => s.toggleSpecial);
   const toggleReaction = useAppStore((s) => s.toggleReaction);
   const addComment = useAppStore((s) => s.addComment);
@@ -190,6 +200,9 @@ function PhotoStackModalContent({
     setEditingPap(true);
   };
 
+  const photoSpace = spaces.find((sp) => sp.id === photo.spaceId) ?? activeSpace;
+  const photoSpaceTheme = getSpaceThemePreset(photoSpace.themeId);
+
   const handleSaveEdit = () => {
     updatePapDetails({
       photoId: photo.id,
@@ -236,7 +249,7 @@ function PhotoStackModalContent({
     try {
       const res = await sharePhotoCardImage({
         photo,
-        space: activeSpace,
+        space: photoSpace ?? activeSpace,
         viewRef: cardShotRef,
       });
       if (!res.ok) {
@@ -254,7 +267,7 @@ function PhotoStackModalContent({
     try {
       const res = await savePhotoCardToGallery({
         photo,
-        space: activeSpace,
+        space: photoSpace ?? activeSpace,
         viewRef: cardShotRef,
       });
       if (res.ok) {
@@ -281,7 +294,7 @@ function PhotoStackModalContent({
       visible={Boolean(target)}
       onClose={closePhotoStack}
       title={formatIndonesianDate(target.dateKey)}
-      subtitle={`${activeSpace.name} · ${
+      subtitle={`${photoSpace?.name ?? activeSpace.name} · ${
         dayPhotos.length > 1 ? `Foto ${safeIdx + 1} dari ${dayPhotos.length}` : 'PAP Harian'
       }`}
       headerRight={
@@ -359,7 +372,7 @@ function PhotoStackModalContent({
             <View collapsable={false} style={styles.polaroidFrame}>
               <View style={styles.polaroidImageBox}>
                 <Image
-                  source={{ uri: resolvePhotoUri(photo.localPath) }}
+                  source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
                   contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
@@ -370,7 +383,7 @@ function PhotoStackModalContent({
                   {formatIndonesianDate(photo.dateKey)}
                 </Text>
                 <Text style={[styles.polaroidSpace, { color: '#6E6E73', fontFamily: fonts.semiBold }]}>
-                  {activeSpace.name}
+                  {photoSpace?.name ?? activeSpace.name}
                 </Text>
               </View>
               <Text
@@ -533,7 +546,7 @@ function PhotoStackModalContent({
             style={styles.refocusBox}
           >
             <Image
-              source={{ uri: resolvePhotoUri(photo.localPath) }}
+              source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               contentPosition={getPhotoContentPosition(editFocalX, editFocalY)}
@@ -601,7 +614,7 @@ function PhotoStackModalContent({
         <GestureDetector gesture={stageGesture}>
           <Animated.View style={[styles.stackCard, cardAnimStyle]}>
             <Image
-              source={{ uri: resolvePhotoUri(photo.localPath) }}
+              source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
               style={StyleSheet.absoluteFill}
               contentFit={fitFull ? 'contain' : 'cover'}
               contentPosition={
@@ -611,7 +624,13 @@ function PhotoStackModalContent({
             />
             <View style={styles.topMetaRow}>
               <View style={styles.metaBadge}>
+                {viewAllSpaces && photoSpace ? (
+                  <View
+                    style={[styles.spaceMetaDot, { backgroundColor: photoSpaceTheme.accent }]}
+                  />
+                ) : null}
                 <Text style={[styles.metaBadgeText, { fontFamily: fonts.semiBold }]}>
+                  {viewAllSpaces && photoSpace ? `${photoSpace.name} · ` : ''}
                   {photo.senderName} · {photo.timeLabel}
                 </Text>
               </View>
@@ -787,7 +806,7 @@ function PhotoStackModalContent({
 
     <FullScreenImageModal
       visible={fullScreenOpen}
-      uri={resolvePhotoUri(photo.localPath)}
+      uri={resolvePhotoUri(photo.localPath, photo.remoteUrl)}
       title={formatIndonesianDate(photo.dateKey)}
       subtitle={`${photo.senderName} · ${photo.timeLabel} · ${photo.sizeLabel}`}
       caption={photo.caption}
@@ -957,12 +976,22 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   metaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: 'rgba(20, 20, 24, 0.58)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  spaceMetaDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
   },
   metaBadgeText: {
     color: '#FFFFFF',

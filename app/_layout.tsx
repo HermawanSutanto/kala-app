@@ -18,6 +18,7 @@ import { AmbientBackground } from '@/components/glass/AmbientBackground';
 import { GlassToast } from '@/components/glass/GlassToast';
 import { OnThisDayModal } from '@/features/calendar/OnThisDayModal';
 import { YearHeatmapModal } from '@/features/calendar/YearHeatmapModal';
+import { CloudMigrationModal } from '@/features/auth/CloudMigrationModal';
 import { ComposerModal } from '@/features/composer/ComposerModal';
 import { AddDateModal } from '@/features/dates/AddDateModal';
 import { InsightsModal } from '@/features/insights/InsightsModal';
@@ -25,7 +26,9 @@ import { WelcomeOnboardingScreen } from '@/features/onboarding/OnboardingModal';
 import { PhotoStackModal } from '@/features/photo-stack/PhotoStackModal';
 import { RecapModal } from '@/features/recap/RecapModal';
 import { CreateSpaceModal } from '@/features/spaces/CreateSpaceModal';
+import { JoinSpaceModal } from '@/features/spaces/JoinSpaceModal';
 import { MembersModal } from '@/features/spaces/MembersModal';
+import { ShareSpaceModal } from '@/features/spaces/ShareSpaceModal';
 import { SpaceSwitcherModal } from '@/features/spaces/SpaceSwitcherModal';
 import { MemoryStoryModal } from '@/features/stories/MemoryStoryModal';
 import { TrashModal } from '@/features/trash/TrashModal';
@@ -38,9 +41,20 @@ function handleWidgetDeepLink(url: string) {
   const action = typeof params.action === 'string' ? params.action : '';
   const spaceId = typeof params.spaceId === 'string' ? params.spaceId : '';
   const dateKey = typeof params.dateKey === 'string' ? params.dateKey : '';
+  const rawCode = typeof params.code === 'string' ? params.code : '';
+  const path = (parsed.path ?? '').replace(/^\/+/, '');
 
   const store = useAppStore.getState();
   if (!store.isReady || !store.onboardingCompleted) return;
+
+  if (path.startsWith('invite/') || action === 'invite') {
+    const inviteCode = path.startsWith('invite/')
+      ? path.slice('invite/'.length)
+      : rawCode;
+    store.setActiveTab('space');
+    store.setJoinSpaceModalOpen(true, inviteCode);
+    return;
+  }
 
   if (spaceId && store.spaces.some((s) => s.id === spaceId) && store.activeSpaceId !== spaceId) {
     store.switchSpace(spaceId);
@@ -108,6 +122,9 @@ export default function RootLayout() {
                   {/* Global Floating Liquid Glass Sheets & Feedback */}
                   <SpaceSwitcherModal />
                   <CreateSpaceModal />
+                  <JoinSpaceModal />
+                  <ShareSpaceModal />
+                  <CloudMigrationModal />
                   <MembersModal />
                   <ComposerModal />
                   <PhotoStackModal />

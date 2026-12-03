@@ -40,10 +40,19 @@ function MemoryStoryPlayer() {
   const setStoryOpen = useAppStore((s) => s.setStoryOpen);
   const calYear = useAppStore((s) => s.calYear);
   const calMonth = useAppStore((s) => s.calMonth);
+  const spaces = useAppStore((s) => s.spaces);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const photosBySpace = useAppStore((s) => s.photosBySpace);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useMemo(
+    () =>
+      viewAllSpaces
+        ? spaces.flatMap((sp) => photosBySpace[sp.id] ?? [])
+        : photosBySpace[activeSpace?.id ?? ''] ?? [],
+    [viewAllSpaces, spaces, photosBySpace, activeSpace?.id]
+  );
   const { spaceTheme, fonts } = useAppTheme();
 
   const slides = useMemo(() => {
@@ -117,7 +126,7 @@ function MemoryStoryPlayer() {
       <View style={styles.root}>
         <Animated.View style={[StyleSheet.absoluteFill, imageAnimStyle]}>
           <Image
-            source={{ uri: resolvePhotoUri(photo.localPath) }}
+            source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
             contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}

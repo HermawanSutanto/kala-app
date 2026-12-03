@@ -15,6 +15,10 @@ interface SpaceRow {
   type: string;
   member_cap: number;
   is_shared: number;
+  owner_uid: string | null;
+  invite_code: string | null;
+  member_uids_json: string | null;
+  last_synced_at: string | null;
   members_json: string;
   theme_id: string;
   frame_style: string;
@@ -33,12 +37,28 @@ function mapSpaceRow(row: SpaceRow): Space {
   } catch {
     members = [];
   }
+  let memberUids: string[] = [];
+  try {
+    if (row.member_uids_json) {
+      memberUids = JSON.parse(row.member_uids_json) as string[];
+    }
+  } catch {
+    memberUids = [];
+  }
+  const type: SpaceMode =
+    row.type === 'personal' ? 'personal' : row.type === 'couple' ? 'couple' : 'circle';
+  const memberCap: 1 | 2 | 10 =
+    type === 'personal' || row.member_cap === 1 ? 1 : row.member_cap === 2 ? 2 : 10;
   return {
     id: row.id,
     name: row.name,
-    type: row.type === 'couple' ? 'couple' : 'circle',
-    memberCap: row.member_cap === 2 ? 2 : 10,
-    isShared: row.is_shared === 1,
+    type,
+    memberCap,
+    isShared: type !== 'personal' && row.is_shared === 1,
+    ownerUid: row.owner_uid ?? null,
+    inviteCode: row.invite_code ?? null,
+    memberUids,
+    lastSyncedAt: row.last_synced_at ?? null,
     members,
     themeId: row.theme_id as ThemePresetId,
     frameStyle: row.frame_style as CalendarFrameStyle,
@@ -62,16 +82,20 @@ export const spaceRepository = {
     const db = getDatabase();
     db.runSync(
       `INSERT INTO spaces (
-        id, name, type, member_cap, is_shared, members_json,
-        theme_id, frame_style, hd_quality, streak_days, daily_prompt,
+        id, name, type, member_cap, is_shared, owner_uid, invite_code, member_uids_json, last_synced_at,
+        members_json, theme_id, frame_style, hd_quality, streak_days, daily_prompt,
         sync_status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         space.id,
         space.name,
         space.type,
         space.memberCap,
-        space.isShared ? 1 : 0,
+        space.type !== 'personal' && space.isShared ? 1 : 0,
+        space.ownerUid ?? null,
+        space.inviteCode ?? null,
+        space.memberUids ? JSON.stringify(space.memberUids) : null,
+        space.lastSyncedAt ?? null,
         JSON.stringify(space.members),
         space.themeId,
         space.frameStyle,
@@ -85,19 +109,127 @@ export const spaceRepository = {
     );
   },
 
-  createSpace(params: { name: string; type: SpaceMode; themeId: ThemePresetId }): Space {
+  upsertCloudSpace(space: Space): void {
+    const db = getDatabase();
+    const isPersonal = space.type === 'personal';
+    db.runSync(
+      `INSERT INTO spaces (
+        id, name, type, member_cap, is_shared, owner_uid, invite_code, member_uids_json, last_synced_at,
+        members_json, theme_id, frame_style, hd_quality, streak_days, daily_prompt,
+        sync_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        type = excluded.type,
+        member_cap = excluded.member_cap,
+        is_shared = excluded.is_shared,
+        owner_uid = excluded.owner_uid,
+        invite_code = excluded.invite_code,
+        member_uids_json = excluded.member_uids_json,
+        last_synced_at = excluded.last_synced_at,
+        members_json = excluded.members_json,
+        theme_id = excluded.theme_id,
+        frame_style = excluded.frame_style,
+        hd_quality = excluded.hd_quality,
+        daily_prompt = excluded.daily_prompt,
+        sync_status = excluded.sync_status,
+        updated_at = excluded.updated_at;`,
+      [
+        space.id,
+        space.name,
+        space.type,
+        space.memberCap,
+        !isPersonal && space.isShared ? 1 : 0,
+        space.ownerUid ?? null,
+        space.inviteCode ?? null,
+        space.memberUids ? JSON.stringify(space.memberUids) : null,
+        space.lastSyncedAt ?? null,
+        JSON.stringify(space.members),
+        space.themeId,
+        space.frameStyle,
+        space.hdQuality ? 1 : 0,
+        space.streakDays,
+        space.dailyPrompt,
+        space.syncStatus,
+        space.createdAt,
+        space.updatedAt,
+      ]
+    );
+  },
+
+  updateCloudMeta(
+    spaceId: string,
+    patch: {
+      isShared?: boolean;
+      ownerUid?: string | null;
+      inviteCode?: string | null;
+      memberUids?: string[];
+      syncStatus?: SyncStatus;
+      lastSyncedAt?: string | null;
+    }
+  ): void {
+    const db = getDatabase();
+    const row = db.getFirstSync<SpaceRow>('SELECT * FROM spaces WHERE id = ?;', [spaceId]);
+    if (!row) return;
+    const current = mapSpaceRow(row);
+    const nextIsShared =
+      current.type === 'personal' ? false : patch.isShared ?? current.isShared;
     const now = new Date().toISOString();
+    db.runSync(
+      `UPDATE spaces
+       SET is_shared = ?, owner_uid = ?, invite_code = ?, member_uids_json = ?,
+           sync_status = ?, last_synced_at = ?, updated_at = ?
+       WHERE id = ?;`,
+      [
+        nextIsShared ? 1 : 0,
+        patch.ownerUid !== undefined ? patch.ownerUid : (current.ownerUid ?? null),
+        patch.inviteCode !== undefined ? patch.inviteCode : (current.inviteCode ?? null),
+        JSON.stringify(patch.memberUids !== undefined ? patch.memberUids : (current.memberUids ?? [])),
+        patch.syncStatus ?? current.syncStatus,
+        patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : (current.lastSyncedAt ?? null),
+        now,
+        spaceId,
+      ]
+    );
+  },
+
+  clearSpaceSyncState(spaceId: string): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE spaces
+       SET is_shared = 0, invite_code = NULL, sync_status = 'local_only', last_synced_at = NULL
+       WHERE id = ?;`,
+      [spaceId]
+    );
+  },
+
+  createSpace(params: {
+    name: string;
+    type: SpaceMode;
+    themeId: ThemePresetId;
+    ownerName?: string;
+    ownerUid?: string | null;
+    isShared?: boolean;
+  }): Space {
+    const now = new Date().toISOString();
+    const memberCap: 1 | 2 | 10 =
+      params.type === 'personal' ? 1 : params.type === 'couple' ? 2 : 10;
+    const isShared = params.type === 'personal' ? false : Boolean(params.isShared);
     const newSpace: Space = {
       id: generateUuid(),
       name: params.name.trim(),
       type: params.type,
-      memberCap: params.type === 'couple' ? 2 : 10,
-      isShared: false,
+      memberCap,
+      isShared,
+      ownerUid: isShared ? (params.ownerUid ?? null) : null,
+      inviteCode: null,
+      memberUids: isShared && params.ownerUid ? [params.ownerUid] : [],
+      lastSyncedAt: null,
       members: [
         {
-          id: generateUuid(),
-          name: 'Kamu',
-          role: params.type === 'couple' ? 'Pemilik' : 'Admin',
+          id: params.ownerUid ?? generateUuid(),
+          name: params.ownerName?.trim() || 'Kamu',
+          role: params.type === 'circle' ? 'Admin' : 'Pemilik',
           birthdayLabel: '14 Apr',
         },
       ],
@@ -106,7 +238,7 @@ export const spaceRepository = {
       hdQuality: false,
       streakDays: 0,
       dailyPrompt: params.type === 'circle' ? 'PAP momen seru hari ini' : null,
-      syncStatus: 'local_only',
+      syncStatus: isShared ? 'pending_sync' : 'local_only',
       createdAt: now,
       updatedAt: now,
     };
@@ -185,6 +317,7 @@ export const spaceRepository = {
   clearAllData(): void {
     const db = getDatabase();
     db.execSync(`
+      DELETE FROM sync_queue;
       DELETE FROM photo_comments;
       DELETE FROM important_dates;
       DELETE FROM pap_photos;

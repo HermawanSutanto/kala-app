@@ -21,12 +21,33 @@ export interface SavedPhotoResult {
   qualityMode: 'webp_saver' | 'hd_original';
 }
 
-export function resolvePhotoUri(relativePath: string): string {
-  if (!relativePath) return '';
-  if (relativePath.startsWith('file://') || relativePath.startsWith('content://')) {
+export function resolvePhotoUri(relativePath: string, fallbackRemoteUrl?: string | null): string {
+  if (!relativePath) {
+    return fallbackRemoteUrl ?? '';
+  }
+  if (
+    relativePath.startsWith('file://') ||
+    relativePath.startsWith('content://') ||
+    relativePath.startsWith('https://') ||
+    relativePath.startsWith('http://')
+  ) {
     return relativePath;
   }
   return `${ROOT_DIR}${relativePath}`;
+}
+
+export async function localFileExists(relativePath: string): Promise<boolean> {
+  if (!relativePath) return false;
+  if (relativePath.startsWith('https://') || relativePath.startsWith('http://')) {
+    return false;
+  }
+  try {
+    const uri = resolvePhotoUri(relativePath);
+    const info = await FileSystem.getInfoAsync(uri);
+    return info.exists && (!('size' in info) || typeof info.size !== 'number' || info.size > 0);
+  } catch {
+    return false;
+  }
 }
 
 export async function ensurePhotoDir(spaceId: string): Promise<string> {

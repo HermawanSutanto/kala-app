@@ -40,7 +40,11 @@ export function CreateSpaceModal() {
       visible={visible}
       onClose={() => setVisible(false)}
       title="Buat Space Baru"
-      subtitle="Tersimpan lokal & siap disinkronkan di Tahap 2"
+      subtitle={
+        type === 'personal'
+          ? 'Album Pribadi 100% lokal (tidak pernah di-upload ke Cloud)'
+          : 'Tersimpan lokal & dapat dibagikan lewat Cloud'
+      }
     >
       <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
         Nama Space
@@ -67,14 +71,19 @@ export function CreateSpaceModal() {
       </Text>
       <View style={styles.chipRow}>
         <FilterChip
-          label="Mode Circle (maks 10)"
-          active={type === 'circle'}
-          onPress={() => setType('circle')}
+          label="Pribadi (Lokal)"
+          active={type === 'personal'}
+          onPress={() => setType('personal')}
         />
         <FilterChip
-          label="Mode Couple (maks 2)"
+          label="Couple (maks 2)"
           active={type === 'couple'}
           onPress={() => setType('couple')}
+        />
+        <FilterChip
+          label="Circle (maks 10)"
+          active={type === 'circle'}
+          onPress={() => setType('circle')}
         />
       </View>
 

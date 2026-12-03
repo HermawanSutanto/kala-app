@@ -1,13 +1,39 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BarChart3, ChevronRight, Download, Lock, Pencil, RotateCcw, Trash2, Upload, Users } from 'lucide-react-native';
+import {
+  BarChart3,
+  ChevronRight,
+  Cloud,
+  Download,
+  Lock,
+  LogIn,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+} from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { IosSwitch } from '@/components/ui/IosSwitch';
 import { EditTextModal } from '@/features/spaces/EditTextModal';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
+import { isR2WorkerConfigured } from '@/services/firebase.service';
 import { useAppStore } from '@/store/useAppStore';
 import { THEME_PRESETS } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -47,6 +73,16 @@ export default function SpaceScreen() {
   const setInsightsOpen = useAppStore((s) => s.setInsightsOpen);
   const setMembersModalOpen = useAppStore((s) => s.setMembersModalOpen);
   const setTrashModalOpen = useAppStore((s) => s.setTrashModalOpen);
+  const setShareSpaceModalOpen = useAppStore((s) => s.setShareSpaceModalOpen);
+  const setJoinSpaceModalOpen = useAppStore((s) => s.setJoinSpaceModalOpen);
+  const authUser = useAppStore((s) => s.authUser);
+  const authLoading = useAppStore((s) => s.authLoading);
+  const syncState = useAppStore((s) => s.syncState);
+  const syncMessage = useAppStore((s) => s.syncMessage);
+  const pendingSyncCount = useAppStore((s) => s.pendingSyncCount);
+  const signInWithGoogle = useAppStore((s) => s.signInWithGoogle);
+  const signOutGoogle = useAppStore((s) => s.signOutGoogle);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
   const trashedCount = useAppStore((s) => (s.trashedBySpace[s.activeSpaceId] ?? []).length);
   const setLocalUserName = useAppStore((s) => s.setLocalUserName);
   const renameActiveSpace = useAppStore((s) => s.renameActiveSpace);
@@ -59,9 +95,13 @@ export default function SpaceScreen() {
   if (!activeSpace) return null;
 
   const capDesc =
-    activeSpace.type === 'couple'
-      ? 'Mode Couple terkunci maksimal 2 orang'
-      : `Mode Circle dibatasi maksimal ${activeSpace.memberCap} orang`;
+    activeSpace.type === 'personal'
+      ? 'Album Pribadi · 100% Lokal (tidak di-upload)'
+      : activeSpace.type === 'couple'
+        ? `Mode Couple terkunci maksimal 2 orang · ${activeSpace.isShared ? 'Cloud' : 'Lokal'}`
+        : `Mode Circle maksimal ${activeSpace.memberCap} orang · ${activeSpace.isShared ? 'Cloud' : 'Lokal'}`;
+
+  const r2Configured = isR2WorkerConfigured();
 
   const frames: CalendarFrameStyle[] = ['minimal', 'polaroid', 'film'];
 
@@ -131,6 +171,119 @@ export default function SpaceScreen() {
             </GlassSurface>
           </Pressable>
         </View>
+
+        {/* Akun Google & Cloud Sync (Tahap 2) */}
+        <View style={styles.sectionHead}>
+          <Text style={[styles.h3, { color: colors.ink, fontFamily: fonts.bold }]}>
+            Akun Google & Cloud Sync
+          </Text>
+          <View style={styles.intimateBadge}>
+            <Cloud size={12} color={spaceTheme.accent} />
+            <Text style={[styles.sub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+              Firebase + R2
+            </Text>
+          </View>
+        </View>
+
+        <GlassSurface variant="card" style={styles.group}>
+          {authUser ? (
+            <>
+              <View
+                style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}
+              >
+                <View style={styles.authUserLeft}>
+                  {authUser.photoUrl ? (
+                    <Image source={{ uri: authUser.photoUrl }} style={styles.avatarImg} />
+                  ) : (
+                    <View style={[styles.avatarFallback, { backgroundColor: spaceTheme.tint }]}>
+                      <Text style={[styles.avatarInitial, { color: spaceTheme.tintInk, fontFamily: fonts.bold }]}>
+                        {authUser.displayName.slice(0, 1).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.rowTexts}>
+                    <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.bold }]}>
+                      {authUser.displayName}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}
+                    >
+                      {authUser.email ?? 'Akun Google terhubung'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    void signOutGoogle();
+                  }}
+                  disabled={authLoading}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={[styles.miniPillBtn, { backgroundColor: colors.pillMutedBg }]}
+                >
+                  <LogOut size={13} color={colors.ink} />
+                  <Text style={[styles.miniPillText, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                    Keluar
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  void triggerCloudSync();
+                }}
+                style={styles.row}
+              >
+                <View style={styles.rowTexts}>
+                  <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                    {syncState === 'syncing'
+                      ? 'Menyinkronkan data...'
+                      : pendingSyncCount > 0
+                        ? `${pendingSyncCount} item menunggu sinkronisasi`
+                        : 'Status Sinkronisasi Ruang Bersama'}
+                  </Text>
+                  <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                    {syncMessage
+                      ? syncMessage
+                      : !r2Configured
+                        ? 'Metadata Firebase siap · Deploy kala-r2-worker untuk sync gambar R2'
+                        : 'Hanya Ruang Bersama yang di-sync; Album Pribadi tetap lokal'}
+                  </Text>
+                </View>
+                {syncState === 'syncing' ? (
+                  <ActivityIndicator size="small" color={spaceTheme.accent} />
+                ) : (
+                  <RefreshCw size={15} color={spaceTheme.accent} />
+                )}
+              </Pressable>
+            </>
+          ) : (
+            <View style={styles.authSignOutBox}>
+              <Text style={[styles.authHint, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                Login opsional dengan Google untuk berbagi Ruang Couple/Circle lintas perangkat. Album Pribadi tetap 100% lokal dan tidak pernah di-upload.
+              </Text>
+              <Pressable
+                onPress={() => {
+                  void signInWithGoogle();
+                }}
+                disabled={authLoading}
+                style={[styles.googleBtn, { backgroundColor: spaceTheme.accent }]}
+              >
+                {authLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <View style={styles.googleBtnRow}>
+                    <LogIn size={15} color="#FFFFFF" />
+                    <Text style={[styles.googleBtnText, { fontFamily: fonts.bold }]}>
+                      Masuk dengan Google
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            </View>
+          )}
+        </GlassSurface>
 
         {/* Profil Lokal & Pengelolaan Space */}
         <View style={styles.sectionHead}>
@@ -216,18 +369,54 @@ export default function SpaceScreen() {
 
           <Pressable
             onPress={() => setMembersModalOpen(true)}
-            style={[styles.row, { borderTopWidth: 1, borderTopColor: colors.separator }]}
+            style={[
+              styles.row,
+              {
+                borderTopWidth: 1,
+                borderTopColor: colors.separator,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.separator,
+              },
+            ]}
           >
             <View style={styles.rowTexts}>
               <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
                 Kelola Anggota & Ulang Tahun
               </Text>
               <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-                Atur daftar anggota lokal & countdown ulang tahun otomatis
+                Atur daftar anggota & countdown ulang tahun otomatis
               </Text>
             </View>
             <Users size={15} color={spaceTheme.accent} />
           </Pressable>
+
+          {activeSpace.type === 'personal' ? (
+            <View style={styles.row}>
+              <View style={styles.rowTexts}>
+                <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                  Mode Privasi Album Pribadi
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                  100% lokal di perangkat (tidak di-upload ke Cloud)
+                </Text>
+              </View>
+              <Lock size={15} color={spaceTheme.accent} />
+            </View>
+          ) : (
+            <Pressable onPress={() => setShareSpaceModalOpen(true)} style={styles.row}>
+              <View style={styles.rowTexts}>
+                <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                  Undang & Bagikan Ruang (Cloud)
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                  {activeSpace.isShared && activeSpace.inviteCode
+                    ? `Aktif · Kode ${activeSpace.inviteCode}`
+                    : 'Aktifkan sinkronisasi Cloud & buat kode undangan'}
+                </Text>
+              </View>
+              <Share2 size={15} color={spaceTheme.accent} />
+            </Pressable>
+          )}
         </GlassSurface>
 
         {/* Customization & Quality */}
@@ -518,22 +707,18 @@ export default function SpaceScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              showToast('Login, Sharing Space & Cloud Backup hadir di pengembangan Tahap 2')
-            }
+            onPress={() => setJoinSpaceModalOpen(true)}
             style={styles.row}
           >
             <View style={styles.rowTexts}>
               <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
-                Login, Sharing & Cloud Backup
+                Gabung Ruang dengan Kode Undangan
               </Text>
               <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-                Direncanakan untuk Tahap 2 (saat ini mode lokal aktif)
+                Masuk ke ruang Couple atau Circle dari pasangan/teman
               </Text>
             </View>
-            <Text style={[styles.stageBadge, { color: colors.tertiary, fontFamily: fonts.bold }]}>
-              Tahap 2
-            </Text>
+            <UserPlus size={15} color={spaceTheme.accent} />
           </Pressable>
         </GlassSurface>
       </ScrollView>
@@ -660,7 +845,59 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontVariant: ['tabular-nums'],
   },
-  stageBadge: {
+  authUserLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  avatarImg: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+  },
+  avatarFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: {
+    fontSize: 15,
+  },
+  miniPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  miniPillText: {
     fontSize: 11.5,
+  },
+  authSignOutBox: {
+    padding: 14,
+    gap: 11,
+  },
+  authHint: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  googleBtn: {
+    borderRadius: 999,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  googleBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
   },
 });

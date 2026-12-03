@@ -9,6 +9,7 @@ import { CalendarCell } from '@/features/calendar/CalendarCell';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
+import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
 import {
   WEEKDAYS_ID,
@@ -24,10 +25,13 @@ export default function CalendarScreen() {
   const { handleScroll } = useScrollMinimizeTabBar();
   const { colors, spaceTheme, fonts } = useAppTheme();
 
+  const spaces = useAppStore((s) => s.spaces);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const photosBySpace = useAppStore((s) => s.photosBySpace);
+  const switchSpace = useAppStore((s) => s.switchSpace);
   const onThisDay = useAppStore((s) => s.onThisDayBySpace[s.activeSpaceId] ?? null);
   const dismissedOnThisDay = useAppStore((s) => s.dismissedOnThisDay);
   const calYear = useAppStore((s) => s.calYear);
@@ -45,6 +49,21 @@ export default function CalendarScreen() {
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
   const showToast = useAppStore((s) => s.showToast);
   const triggerConfetti = useAppStore((s) => s.triggerConfetti);
+
+  const spaceColorById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const sp of spaces) {
+      map[sp.id] = getSpaceThemePreset(sp.themeId).accent;
+    }
+    return map;
+  }, [spaces]);
+
+  const photos = useMemo(() => {
+    if (!viewAllSpaces) {
+      return photosBySpace[activeSpace?.id ?? ''] ?? [];
+    }
+    return spaces.flatMap((sp) => photosBySpace[sp.id] ?? []);
+  }, [viewAllSpaces, spaces, photosBySpace, activeSpace?.id]);
 
   const todayDate = new Date();
   const todayKey = getTodayDateKey(todayDate);
@@ -108,15 +127,31 @@ export default function CalendarScreen() {
           style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.97 : 1 }], maxWidth: '68%' }]}
         >
           <GlassSurface variant="pill" style={styles.spacePill}>
-            <View style={[styles.spaceDot, { backgroundColor: spaceTheme.accent }]} />
+            {viewAllSpaces ? (
+              <View style={styles.multiDots}>
+                {spaces.slice(0, 3).map((sp) => (
+                  <View
+                    key={sp.id}
+                    style={[
+                      styles.multiDotItem,
+                      { backgroundColor: spaceColorById[sp.id] ?? spaceTheme.accent },
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : (
+              <View style={[styles.spaceDot, { backgroundColor: spaceTheme.accent }]} />
+            )}
             <Text
               numberOfLines={1}
               style={[styles.spaceName, { color: colors.ink, fontFamily: fonts.bold }]}
             >
-              {activeSpace.name}
+              {viewAllSpaces ? 'Semua Ruang' : activeSpace.name}
             </Text>
             <Text style={[styles.spaceCap, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
-              {activeSpace.members.length}/{activeSpace.memberCap}
+              {viewAllSpaces
+                ? `${spaces.length} ruang`
+                : `${activeSpace.members.length}/${activeSpace.memberCap}`}
             </Text>
             <ChevronDown size={14} color={colors.secondary} />
           </GlassSurface>
@@ -140,8 +175,43 @@ export default function CalendarScreen() {
         </Pressable>
       </View>
 
+      {/* Legenda warna Space saat mode Semua Ruang aktif */}
+      {viewAllSpaces && spaces.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.spaceLegendRow}
+        >
+          {spaces.map((sp) => {
+            const accent = spaceColorById[sp.id] ?? spaceTheme.accent;
+            return (
+              <Pressable
+                key={sp.id}
+                onPress={() => switchSpace(sp.id)}
+                accessibilityRole="button"
+                style={[
+                  styles.spaceLegendChip,
+                  {
+                    backgroundColor: colors.glassSurface,
+                    borderColor: accent,
+                  },
+                ]}
+              >
+                <View style={[styles.spaceDot, { backgroundColor: accent }]} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.spaceLegendText, { color: colors.ink, fontFamily: fonts.semiBold }]}
+                >
+                  {sp.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
       {/* Prompt Harian Circle */}
-      {activeSpace.type === 'circle' && activeSpace.dailyPrompt ? (
+      {!viewAllSpaces && activeSpace.type === 'circle' && activeSpace.dailyPrompt ? (
         <GlassSurface
           variant="card"
           tintColor={spaceTheme.tint}
@@ -292,6 +362,8 @@ export default function CalendarScreen() {
         <View style={styles.grid}>
           {gridSlots.map((slot) => {
             const cellPhotos = slot.dateKey ? photosByDate.get(slot.dateKey) ?? [] : [];
+            const cover = cellPhotos.length > 0 ? cellPhotos[cellPhotos.length - 1]! : null;
+            const borderCol = cover ? (spaceColorById[cover.spaceId] ?? null) : null;
             return (
               <CalendarCell
                 key={slot.key}
@@ -301,6 +373,8 @@ export default function CalendarScreen() {
                 frameStyle={activeSpace.frameStyle}
                 isToday={slot.dateKey === todayKey}
                 justAdded={Boolean(slot.dateKey && slot.dateKey === lastAddedDateKey)}
+                showSpaceBorder={viewAllSpaces}
+                spaceBorderColor={borderCol}
                 onPressDay={handlePressDay}
               />
             );
@@ -320,9 +394,11 @@ export default function CalendarScreen() {
             </Text>
           </View>
           <Text style={[styles.legendText, { color: colors.secondary, fontFamily: fonts.medium }]}>
-            {activeSpace.type === 'circle'
-              ? 'Badge +N = tumpukan foto'
-              : 'Kotak putus = PAP hari ini'}
+            {viewAllSpaces
+              ? 'Warna border = asal ruang'
+              : activeSpace.type === 'circle'
+                ? 'Badge +N = tumpukan foto'
+                : 'Kotak putus = PAP hari ini'}
           </Text>
         </View>
       </GlassSurface>
@@ -353,6 +429,36 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 999,
+  },
+  multiDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  multiDotItem: {
+    width: 9,
+    height: 9,
+    borderRadius: 999,
+    marginRight: -3,
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+  },
+  spaceLegendRow: {
+    flexDirection: 'row',
+    gap: 7,
+    paddingBottom: 10,
+  },
+  spaceLegendChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1.5,
+  },
+  spaceLegendText: {
+    fontSize: 11.5,
+    maxWidth: 120,
   },
   spaceName: {
     fontSize: 13.5,

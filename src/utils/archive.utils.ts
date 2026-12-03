@@ -2,6 +2,7 @@ import type { ArchiveFaceFilter, PapMoodTag, PapPhoto, SpaceMode } from '@/types
 
 export interface ArchiveFilterParams {
   spaceType: SpaceMode;
+  allowSenderFilter?: boolean;
   monthFilter: string; // 'all' or 'YYYY-MM'
   specialOnly: boolean;
   senderFilter: string; // 'all' or senderName
@@ -27,7 +28,7 @@ export function filterArchivePhotos(
         return false;
       }
       if (
-        params.spaceType === 'circle' &&
+        (params.spaceType === 'circle' || params.allowSenderFilter) &&
         params.senderFilter !== 'all' &&
         p.senderName !== params.senderFilter
       ) {

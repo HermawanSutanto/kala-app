@@ -1,4 +1,4 @@
-export type SpaceMode = 'couple' | 'circle';
+export type SpaceMode = 'personal' | 'couple' | 'circle';
 export type ThemePresetId = 'terracotta' | 'pine' | 'cobalt' | 'ochre';
 export type CalendarFrameStyle = 'minimal' | 'polaroid' | 'film';
 export type ReactionEmoji = '❤️' | '😂' | '🔥' | '🥹';
@@ -45,6 +45,9 @@ export interface PapPhoto {
   timeLabel: string; // HH:mm
   localPath: string; // Relative path under FileSystem.documentDirectory
   remoteUrl?: string | null;
+  r2Key?: string | null;
+  mediaVersion?: number;
+  localMediaVersion?: number;
   caption: string;
   location: PhotoLocation | null;
   special: boolean;
@@ -54,6 +57,7 @@ export interface PapPhoto {
   sizeLabel: string;
   reactions: Record<ReactionEmoji, number>;
   myReacts: ReactionEmoji[];
+  reactionsByUser?: Record<string, ReactionEmoji[]>;
   comments: PhotoComment[];
   focalX: number; // 0..1 normalized horizontal focal center (default 0.5)
   focalY: number; // 0..1 normalized vertical focal center (default 0.5)
@@ -92,8 +96,12 @@ export interface Space {
   id: string;
   name: string;
   type: SpaceMode;
-  memberCap: 2 | 10;
+  memberCap: 1 | 2 | 10;
   isShared: boolean;
+  ownerUid?: string | null;
+  inviteCode?: string | null;
+  memberUids?: string[];
+  lastSyncedAt?: string | null;
   members: SpaceMember[];
   themeId: ThemePresetId;
   frameStyle: CalendarFrameStyle;
@@ -101,6 +109,30 @@ export interface Space {
   streakDays: number;
   dailyPrompt: string | null;
   syncStatus: SyncStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthUserProfile {
+  uid: string;
+  email: string | null;
+  displayName: string;
+  photoUrl: string | null;
+  birthdayIso?: string | null;
+}
+
+export type SyncEntityType = 'space' | 'photo' | 'comment' | 'date';
+export type SyncOperation = 'upsert' | 'delete' | 'purge_media';
+
+export interface SyncQueueItem {
+  id: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  spaceId: string;
+  operation: SyncOperation;
+  payloadJson: string | null;
+  retryCount: number;
+  lastError: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -139,4 +139,35 @@ export const dateRepository = {
       spaceId,
     ]);
   },
+
+  upsertRemoteDate(item: ImportantDate): void {
+    const db = getDatabase();
+    db.runSync(
+      `INSERT INTO important_dates (
+        id, space_id, title, date_iso, category,
+        reminder_enabled, notification_id, auto_birthday,
+        sync_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        date_iso = excluded.date_iso,
+        category = excluded.category,
+        auto_birthday = excluded.auto_birthday,
+        sync_status = excluded.sync_status,
+        updated_at = excluded.updated_at;`,
+      [
+        item.id,
+        item.spaceId,
+        item.title,
+        item.dateIso,
+        item.category,
+        item.reminderEnabled ? 1 : 0,
+        item.notificationId ?? null,
+        item.autoBirthday ? 1 : 0,
+        item.syncStatus,
+        item.createdAt,
+        item.updatedAt,
+      ]
+    );
+  },
 };

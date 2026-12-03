@@ -11,6 +11,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'automatic',
   android: {
     package: 'com.kala.memo',
+    googleServicesFile: './android/app/google-services.json',
     softwareKeyboardLayoutMode: 'resize',
     adaptiveIcon: {
       backgroundColor: '#FCECE9',
@@ -40,6 +41,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-font',
     'expo-image',
     'expo-sharing',
+    '@react-native-google-signin/google-signin',
     [
       'expo-notifications',
       {

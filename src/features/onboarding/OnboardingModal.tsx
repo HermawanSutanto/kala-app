@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   CalendarHeart,
   Heart,
+  Lock,
   ScanFace,
   ShieldCheck,
   Sparkles,
@@ -43,8 +44,18 @@ export function WelcomeOnboardingScreen() {
   const handleSelectMode = (nextMode: SpaceMode) => {
     triggerHaptic('selection');
     setSpaceType(nextMode);
-    if (spaceName === 'Kita Berdua' || spaceName === 'Circle Kami') {
-      setSpaceName(nextMode === 'couple' ? 'Kita Berdua' : 'Circle Kami');
+    if (
+      spaceName === 'Kita Berdua' ||
+      spaceName === 'Circle Kami' ||
+      spaceName === 'Album Pribadiku'
+    ) {
+      setSpaceName(
+        nextMode === 'personal'
+          ? 'Album Pribadiku'
+          : nextMode === 'couple'
+            ? 'Kita Berdua'
+            : 'Circle Kami'
+      );
     }
   };
 
@@ -218,6 +229,35 @@ export function WelcomeOnboardingScreen() {
             Mode Space Pertama
           </Text>
           <View style={styles.modeRow}>
+            <Pressable
+              onPress={() => handleSelectMode('personal')}
+              style={[
+                styles.modeBtn,
+                {
+                  backgroundColor:
+                    spaceType === 'personal' ? selectedPreset.tint : colors.inputBg,
+                  borderColor:
+                    spaceType === 'personal' ? selectedPreset.accent : colors.glassBorder,
+                },
+              ]}
+            >
+              <Lock
+                size={15}
+                color={spaceType === 'personal' ? selectedPreset.accent : colors.secondary}
+              />
+              <Text
+                style={[
+                  styles.modeText,
+                  {
+                    color: spaceType === 'personal' ? selectedPreset.tintInk : colors.ink,
+                    fontFamily: fonts.bold,
+                  },
+                ]}
+              >
+                Pribadi
+              </Text>
+            </Pressable>
+
             <Pressable
               onPress={() => handleSelectMode('couple')}
               style={[

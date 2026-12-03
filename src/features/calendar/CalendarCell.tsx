@@ -23,6 +23,8 @@ interface CalendarCellProps {
   frameStyle: CalendarFrameStyle;
   isToday: boolean;
   justAdded: boolean;
+  showSpaceBorder?: boolean;
+  spaceBorderColor?: string | null;
   onPressDay: (dateKey: string, hasPhotos: boolean, isToday: boolean) => void;
 }
 
@@ -33,6 +35,8 @@ export const CalendarCell = memo(function CalendarCell({
   frameStyle,
   isToday,
   justAdded,
+  showSpaceBorder = false,
+  spaceBorderColor = null,
   onPressDay,
 }: CalendarCellProps) {
   const { colors, spaceTheme, darkMode, radius, fonts } = useAppTheme();
@@ -109,16 +113,23 @@ export const CalendarCell = memo(function CalendarCell({
               borderStyle: 'dashed',
               borderColor: spaceTheme.accent,
             },
-          isSpecial && {
-            borderWidth: 2,
-            borderColor: colors.specialGold,
-          },
+          isSpecial &&
+            !(showSpaceBorder && spaceBorderColor) && {
+              borderWidth: 2,
+              borderColor: colors.specialGold,
+            },
+          showSpaceBorder &&
+            hasPhotos &&
+            spaceBorderColor && {
+              borderWidth: 2.5,
+              borderColor: spaceBorderColor,
+            },
         ]}
       >
         {cover ? (
           <View style={[styles.photoInner, { borderRadius: Math.max(2, cellRadius - 2) }]}>
             <Image
-              source={{ uri: resolvePhotoUri(cover.localPath) }}
+              source={{ uri: resolvePhotoUri(cover.localPath, cover.remoteUrl) }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               contentPosition={getPhotoContentPosition(cover.focalX, cover.focalY)}

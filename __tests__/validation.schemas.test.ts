@@ -20,6 +20,13 @@ describe('validation.schemas', () => {
     });
     expect(ok.success).toBe(true);
 
+    const personalOk = createSpaceSchema.safeParse({
+      name: 'Album Pribadiku',
+      type: 'personal',
+      themeId: 'cobalt',
+    });
+    expect(personalOk.success).toBe(true);
+
     const tooLong = createSpaceSchema.safeParse({
       name: 'a'.repeat(MAX_SPACE_NAME_LENGTH + 1),
       type: 'circle',

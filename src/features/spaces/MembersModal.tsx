@@ -42,7 +42,11 @@ function MembersModalContent() {
   const [newName, setNewName] = useState('');
   const [newBirthdayIso, setNewBirthdayIso] = useState('');
   const [newRole, setNewRole] = useState<SpaceMember['role']>(
-    activeSpace?.type === 'couple' ? 'Pasangan' : 'Anggota'
+    activeSpace?.type === 'couple'
+      ? 'Pasangan'
+      : activeSpace?.type === 'personal'
+        ? 'Pemilik'
+        : 'Anggota'
   );
   const [saving, setSaving] = useState(false);
 

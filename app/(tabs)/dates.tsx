@@ -7,6 +7,7 @@ import { GlassSurface } from '@/components/glass/GlassSurface';
 import { IosSwitch } from '@/components/ui/IosSwitch';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { useAppStore } from '@/store/useAppStore';
+import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { computeDaysLeft, formatIndonesianDate } from '@/utils/date.utils';
 import type { ImportantDate } from '@/types/domain.types';
@@ -16,10 +17,12 @@ export default function DatesScreen() {
   const { handleScroll } = useScrollMinimizeTabBar();
   const { colors, spaceTheme, fonts } = useAppTheme();
 
+  const spaces = useAppStore((s) => s.spaces);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const dates = useAppStore((s) => s.datesBySpace[s.activeSpaceId] ?? []);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const datesBySpace = useAppStore((s) => s.datesBySpace);
   const setAddDateOpen = useAppStore((s) => s.setAddDateOpen);
   const toggleDateReminder = useAppStore((s) => s.toggleDateReminder);
   const deleteImportantDate = useAppStore((s) => s.deleteImportantDate);
@@ -28,12 +31,20 @@ export default function DatesScreen() {
 
   if (!activeSpace) return null;
 
+  const dates = viewAllSpaces
+    ? spaces
+        .flatMap((sp) => datesBySpace[sp.id] ?? [])
+        .sort((a, b) => computeDaysLeft(a.dateIso) - computeDaysLeft(b.dateIso))
+    : datesBySpace[activeSpace.id] ?? [];
+
   const manualDates = dates.filter((d) => !d.autoBirthday);
   const autoBirthdays = dates.filter((d) => d.autoBirthday);
 
   const renderDateCard = (d: ImportantDate) => {
     const daysLeft = computeDaysLeft(d.dateIso);
     const isFestive = d.category === 'Anniversary' || d.category === 'Ulang Tahun';
+    const cardSpace = spaces.find((sp) => sp.id === d.spaceId);
+    const cardAccent = cardSpace ? getSpaceThemePreset(cardSpace.themeId).accent : spaceTheme.accent;
 
     return (
       <Pressable
@@ -61,9 +72,11 @@ export default function DatesScreen() {
           variant="card"
           style={[
             styles.dateCard,
-            isFestive && {
-              borderColor: 'rgba(255, 159, 28, 0.55)',
-            },
+            viewAllSpaces
+              ? { borderColor: cardAccent, borderWidth: 1.5 }
+              : isFestive && {
+                  borderColor: 'rgba(255, 159, 28, 0.55)',
+                },
           ]}
         >
           <View style={styles.cardLeft}>
@@ -108,6 +121,7 @@ export default function DatesScreen() {
                 style={[styles.dateMeta, { color: colors.secondary, fontFamily: fonts.medium }]}
               >
                 {formatIndonesianDate(d.dateIso)} · {d.category}
+                {viewAllSpaces && cardSpace ? ` · ${cardSpace.name}` : ''}
               </Text>
             </View>
           </View>
@@ -152,7 +166,7 @@ export default function DatesScreen() {
             Tanggal Penting
           </Text>
           <Text style={[styles.sub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-            Countdown & pengingat lokal di {activeSpace.name}
+            Countdown & pengingat lokal di {viewAllSpaces ? 'Semua Ruang' : activeSpace.name}
           </Text>
         </View>
         <Pressable
@@ -184,14 +198,14 @@ export default function DatesScreen() {
         )}
       </View>
 
-      {activeSpace.type === 'circle' && autoBirthdays.length > 0 ? (
+      {(activeSpace.type === 'circle' || viewAllSpaces) && autoBirthdays.length > 0 ? (
         <>
           <View style={styles.sectionHead}>
             <Text style={[styles.h3, { color: colors.ink, fontFamily: fonts.bold }]}>
               Ulang Tahun Anggota
             </Text>
             <Text style={[styles.sub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-              Catatan lokal (Sinkron akun di Tahap 2)
+              Sinkron otomatis dengan daftar anggota
             </Text>
           </View>
           <View style={styles.list}>{autoBirthdays.map(renderDateCard)}</View>

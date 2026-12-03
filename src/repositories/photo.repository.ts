@@ -22,6 +22,9 @@ interface PhotoRow {
   time_label: string;
   local_path: string;
   remote_url: string | null;
+  r2_key: string | null;
+  media_version: number | null;
+  local_media_version: number | null;
   caption: string;
   location_json: string | null;
   special: number;
@@ -31,6 +34,7 @@ interface PhotoRow {
   size_label: string;
   reactions_json: string;
   my_reacts_json: string;
+  reactions_by_user_json: string | null;
   focal_x: number | null;
   focal_y: number | null;
   face_count: number | null;
@@ -87,6 +91,10 @@ function mapRowsToPhotos(photoRows: PhotoRow[], commentRows: CommentRow[]): PapP
     timeLabel: row.time_label,
     localPath: row.local_path,
     remoteUrl: row.remote_url,
+    r2Key: row.r2_key ?? null,
+    mediaVersion: typeof row.media_version === 'number' ? row.media_version : 1,
+    localMediaVersion:
+      typeof row.local_media_version === 'number' ? row.local_media_version : 1,
     caption: row.caption,
     location: parseJsonSafe<PhotoLocation | null>(row.location_json, null),
     special: row.special === 1,
@@ -101,6 +109,10 @@ function mapRowsToPhotos(photoRows: PhotoRow[], commentRows: CommentRow[]): PapP
       '🥹': 0,
     }),
     myReacts: parseJsonSafe<ReactionEmoji[]>(row.my_reacts_json, []),
+    reactionsByUser: parseJsonSafe<Record<string, ReactionEmoji[]> | undefined>(
+      row.reactions_by_user_json,
+      undefined
+    ),
     comments: commentsByPhoto.get(row.id) ?? [],
     focalX: typeof row.focal_x === 'number' ? row.focal_x : 0.5,
     focalY: typeof row.focal_y === 'number' ? row.focal_y : 0.5,
@@ -154,16 +166,28 @@ export const photoRepository = {
     return mapRowsToPhotos(photoRows, commentRows);
   },
 
+  getPhotoById(photoId: string): PapPhoto | null {
+    const db = getDatabase();
+    const row = db.getFirstSync<PhotoRow>('SELECT * FROM pap_photos WHERE id = ?;', [photoId]);
+    if (!row) return null;
+    const commentRows = db.getAllSync<CommentRow>(
+      'SELECT * FROM photo_comments WHERE photo_id = ? ORDER BY created_at ASC;',
+      [photoId]
+    );
+    return mapRowsToPhotos([row], commentRows)[0] ?? null;
+  },
+
   insertPhoto(photo: PapPhoto): void {
     const db = getDatabase();
     db.runSync(
       `INSERT INTO pap_photos (
         id, space_id, date_key, sender_id, sender_name, captured_at, time_label,
-        local_path, remote_url, caption, location_json, special, sticker,
-        quality_mode, size_bytes, size_label, reactions_json, my_reacts_json,
+        local_path, remote_url, r2_key, media_version, local_media_version,
+        caption, location_json, special, sticker,
+        quality_mode, size_bytes, size_label, reactions_json, my_reacts_json, reactions_by_user_json,
         focal_x, focal_y, face_count, smile_score, mood_tag,
         sync_status, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         photo.id,
         photo.spaceId,
@@ -174,6 +198,9 @@ export const photoRepository = {
         photo.timeLabel,
         photo.localPath,
         photo.remoteUrl ?? null,
+        photo.r2Key ?? null,
+        photo.mediaVersion ?? 1,
+        photo.localMediaVersion ?? 1,
         photo.caption,
         photo.location ? JSON.stringify(photo.location) : null,
         photo.special ? 1 : 0,
@@ -183,6 +210,7 @@ export const photoRepository = {
         photo.sizeLabel,
         JSON.stringify(photo.reactions),
         JSON.stringify(photo.myReacts),
+        photo.reactionsByUser ? JSON.stringify(photo.reactionsByUser) : null,
         photo.focalX,
         photo.focalY,
         photo.faceCount,
@@ -252,12 +280,218 @@ export const photoRepository = {
   updateReactions(
     photoId: string,
     reactions: Record<ReactionEmoji, number>,
-    myReacts: ReactionEmoji[]
+    myReacts: ReactionEmoji[],
+    reactionsByUser?: Record<string, ReactionEmoji[]>
   ): void {
     const db = getDatabase();
     db.runSync(
-      'UPDATE pap_photos SET reactions_json = ?, my_reacts_json = ?, updated_at = ? WHERE id = ?;',
-      [JSON.stringify(reactions), JSON.stringify(myReacts), new Date().toISOString(), photoId]
+      `UPDATE pap_photos
+       SET reactions_json = ?, my_reacts_json = ?, reactions_by_user_json = ?, updated_at = ?
+       WHERE id = ?;`,
+      [
+        JSON.stringify(reactions),
+        JSON.stringify(myReacts),
+        reactionsByUser ? JSON.stringify(reactionsByUser) : null,
+        new Date().toISOString(),
+        photoId,
+      ]
+    );
+  },
+
+  updateCloudMediaState(
+    photoId: string,
+    params: {
+      r2Key?: string | null;
+      remoteUrl?: string | null;
+      mediaVersion?: number;
+      syncStatus: SyncStatus;
+    }
+  ): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE pap_photos
+       SET r2_key = COALESCE(?, r2_key),
+           remote_url = COALESCE(?, remote_url),
+           media_version = COALESCE(?, media_version),
+           sync_status = ?
+       WHERE id = ?;`,
+      [
+        params.r2Key ?? null,
+        params.remoteUrl ?? null,
+        params.mediaVersion ?? null,
+        params.syncStatus,
+        photoId,
+      ]
+    );
+  },
+
+  updateLocalMediaState(
+    photoId: string,
+    params: {
+      localPath: string;
+      localMediaVersion: number;
+      sizeBytes?: number;
+    }
+  ): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE pap_photos
+       SET local_path = ?, local_media_version = ?, size_bytes = COALESCE(?, size_bytes)
+       WHERE id = ?;`,
+      [params.localPath, params.localMediaVersion, params.sizeBytes ?? null, photoId]
+    );
+  },
+
+  upsertRemotePhoto(remote: PapPhoto): void {
+    const db = getDatabase();
+    const existing = db.getFirstSync<{
+      local_path: string;
+      local_media_version: number | null;
+      updated_at: string;
+    }>('SELECT local_path, local_media_version, updated_at FROM pap_photos WHERE id = ?;', [
+      remote.id,
+    ]);
+
+    if (!existing) {
+      db.runSync(
+        `INSERT INTO pap_photos (
+          id, space_id, date_key, sender_id, sender_name, captured_at, time_label,
+          local_path, remote_url, r2_key, media_version, local_media_version,
+          caption, location_json, special, sticker,
+          quality_mode, size_bytes, size_label, reactions_json, my_reacts_json, reactions_by_user_json,
+          focal_x, focal_y, face_count, smile_score, mood_tag,
+          sync_status, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          remote.id,
+          remote.spaceId,
+          remote.dateKey,
+          remote.senderId,
+          remote.senderName,
+          remote.capturedAt,
+          remote.timeLabel,
+          remote.localPath,
+          remote.remoteUrl ?? null,
+          remote.r2Key ?? null,
+          remote.mediaVersion ?? 1,
+          0, // Not downloaded yet on this device
+          remote.caption,
+          remote.location ? JSON.stringify(remote.location) : null,
+          remote.special ? 1 : 0,
+          remote.sticker ?? null,
+          remote.qualityMode,
+          remote.sizeBytes,
+          remote.sizeLabel,
+          JSON.stringify(remote.reactions),
+          JSON.stringify(remote.myReacts),
+          remote.reactionsByUser ? JSON.stringify(remote.reactionsByUser) : null,
+          remote.focalX,
+          remote.focalY,
+          remote.faceCount,
+          remote.smileScore,
+          remote.moodTag ?? null,
+          remote.syncStatus,
+          remote.createdAt,
+          remote.updatedAt,
+          remote.deletedAt ?? null,
+        ]
+      );
+      return;
+    }
+
+    // Preserve local_path & local_media_version so check-before-download keeps accurate local state!
+    db.runSync(
+      `UPDATE pap_photos SET
+        sender_name = ?,
+        remote_url = COALESCE(?, remote_url),
+        r2_key = COALESCE(?, r2_key),
+        media_version = ?,
+        caption = ?,
+        location_json = ?,
+        special = ?,
+        sticker = ?,
+        quality_mode = ?,
+        size_bytes = ?,
+        size_label = ?,
+        reactions_json = ?,
+        my_reacts_json = ?,
+        reactions_by_user_json = ?,
+        focal_x = ?,
+        focal_y = ?,
+        face_count = ?,
+        smile_score = ?,
+        mood_tag = ?,
+        sync_status = ?,
+        updated_at = ?,
+        deleted_at = ?
+      WHERE id = ?;`,
+      [
+        remote.senderName,
+        remote.remoteUrl ?? null,
+        remote.r2Key ?? null,
+        remote.mediaVersion ?? 1,
+        remote.caption,
+        remote.location ? JSON.stringify(remote.location) : null,
+        remote.special ? 1 : 0,
+        remote.sticker ?? null,
+        remote.qualityMode,
+        remote.sizeBytes,
+        remote.sizeLabel,
+        JSON.stringify(remote.reactions),
+        JSON.stringify(remote.myReacts),
+        remote.reactionsByUser ? JSON.stringify(remote.reactionsByUser) : null,
+        remote.focalX,
+        remote.focalY,
+        remote.faceCount,
+        remote.smileScore,
+        remote.moodTag ?? null,
+        remote.syncStatus,
+        remote.updatedAt,
+        remote.deletedAt ?? null,
+        remote.id,
+      ]
+    );
+  },
+
+  upsertRemoteComment(comment: PhotoComment): void {
+    const db = getDatabase();
+    db.runSync(
+      `INSERT INTO photo_comments (id, photo_id, author_id, author_name, text, sync_status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         author_name = excluded.author_name,
+         text = excluded.text,
+         sync_status = excluded.sync_status;`,
+      [
+        comment.id,
+        comment.photoId,
+        comment.authorId,
+        comment.authorName,
+        comment.text,
+        comment.syncStatus,
+        comment.createdAt,
+      ]
+    );
+  },
+
+  reassignSenderIdForSpace(
+    spaceId: string,
+    oldSenderId: string,
+    newSenderId: string,
+    newSenderName: string
+  ): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE pap_photos
+       SET sender_id = ?, sender_name = ?
+       WHERE space_id = ? AND sender_id = ?;`,
+      [newSenderId, newSenderName, spaceId, oldSenderId]
+    );
+    db.runSync(
+      `UPDATE photo_comments
+       SET author_id = ?, author_name = ?
+       WHERE author_id = ? AND photo_id IN (SELECT id FROM pap_photos WHERE space_id = ?);`,
+      [newSenderId, newSenderName, oldSenderId, spaceId]
     );
   },
 

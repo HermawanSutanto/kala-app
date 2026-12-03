@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 const DB_NAME = 'kala_local.db';
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
@@ -132,6 +132,60 @@ function migrateDatabase(db: SQLite.SQLiteDatabase): void {
     if (!colNames.has('mood_tag')) {
       db.execSync('ALTER TABLE pap_photos ADD COLUMN mood_tag TEXT;');
     }
+    db.execSync('PRAGMA user_version = 3;');
+  }
+
+  if (currentVersion < 4) {
+    const spaceColumns = db.getAllSync<{ name: string }>('PRAGMA table_info(spaces);');
+    const spaceColNames = new Set(spaceColumns.map((c) => c.name));
+    if (!spaceColNames.has('owner_uid')) {
+      db.execSync('ALTER TABLE spaces ADD COLUMN owner_uid TEXT;');
+    }
+    if (!spaceColNames.has('invite_code')) {
+      db.execSync('ALTER TABLE spaces ADD COLUMN invite_code TEXT;');
+    }
+    if (!spaceColNames.has('member_uids_json')) {
+      db.execSync('ALTER TABLE spaces ADD COLUMN member_uids_json TEXT;');
+    }
+    if (!spaceColNames.has('last_synced_at')) {
+      db.execSync('ALTER TABLE spaces ADD COLUMN last_synced_at TEXT;');
+    }
+
+    const photoColumns = db.getAllSync<{ name: string }>('PRAGMA table_info(pap_photos);');
+    const photoColNames = new Set(photoColumns.map((c) => c.name));
+    if (!photoColNames.has('r2_key')) {
+      db.execSync('ALTER TABLE pap_photos ADD COLUMN r2_key TEXT;');
+    }
+    if (!photoColNames.has('media_version')) {
+      db.execSync('ALTER TABLE pap_photos ADD COLUMN media_version INTEGER NOT NULL DEFAULT 1;');
+    }
+    if (!photoColNames.has('local_media_version')) {
+      db.execSync(
+        'ALTER TABLE pap_photos ADD COLUMN local_media_version INTEGER NOT NULL DEFAULT 1;'
+      );
+    }
+    if (!photoColNames.has('reactions_by_user_json')) {
+      db.execSync('ALTER TABLE pap_photos ADD COLUMN reactions_by_user_json TEXT;');
+    }
+
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS sync_queue (
+        id TEXT PRIMARY KEY NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        space_id TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        payload_json TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sync_queue_space
+        ON sync_queue (space_id, entity_type, entity_id);
+    `);
+
     db.execSync(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
   }
 }

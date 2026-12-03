@@ -14,7 +14,7 @@ export const createSpaceSchema = z.object({
     .trim()
     .min(1, 'Nama Space wajib diisi')
     .max(MAX_SPACE_NAME_LENGTH, `Nama Space maksimal ${MAX_SPACE_NAME_LENGTH} karakter`),
-  type: z.enum(['couple', 'circle']),
+  type: z.enum(['personal', 'couple', 'circle']),
   themeId: z.enum(['terracotta', 'pine', 'cobalt', 'ochre']),
 });
 

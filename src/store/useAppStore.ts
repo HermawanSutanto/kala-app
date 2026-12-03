@@ -5,6 +5,12 @@ import { seedInitialDataIfEmpty } from '@/db/seed';
 import { dateRepository } from '@/repositories/date.repository';
 import { photoRepository } from '@/repositories/photo.repository';
 import { spaceRepository } from '@/repositories/space.repository';
+import { syncQueueRepository } from '@/repositories/syncQueue.repository';
+import {
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  subscribeAuthState,
+} from '@/services/auth.service';
 import {
   calculateLocalPhotosStorageBytes,
   copyBundledSampleToLocal,
@@ -12,6 +18,13 @@ import {
   deleteSpacePhotoDir,
   saveProcessedPhoto,
 } from '@/services/fileStorage.service';
+import {
+  ensureSpaceInviteCode,
+  joinSpaceByInviteCode,
+  leaveCloudSpace,
+  subscribeSharedSpaceContent,
+  subscribeUserSharedSpaces,
+} from '@/services/firestoreSync.service';
 import {
   cancelScheduledReminder,
   scheduleDailyStreakReminder,
@@ -21,6 +34,11 @@ import {
   exportLocalBackupFile,
   importLocalBackupFile,
 } from '@/services/localBackup.service';
+import {
+  processSyncQueue,
+  promoteSpacesToCloud,
+  syncMissingOrUpdatedMediaForSpace,
+} from '@/services/syncEngine.service';
 import { syncLocalWidgetSnapshot } from '@/services/widgetBridge.service';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import {
@@ -36,10 +54,15 @@ import {
   computeNextStreakAfterAdd,
   computeNextStreakAfterDelete,
 } from '@/utils/streak.utils';
+import {
+  aggregateReactionsFromMap,
+  shouldSyncSpaceToCloud,
+} from '@/utils/sync.utils';
 import type {
   AppTabKey,
   ArchiveFaceFilter,
   ArchiveViewMode,
+  AuthUserProfile,
   CalendarFrameStyle,
   DateCategory,
   ImportantDate,
@@ -72,6 +95,7 @@ interface AppState {
   storageBytes: number;
 
   // Navigation & View state
+  viewAllSpaces: boolean;
   activeTab: AppTabKey;
   tabMinimized: boolean;
   calYear: number;
@@ -109,9 +133,20 @@ interface AppState {
   yearHeatmapOpen: boolean;
   membersModalOpen: boolean;
   trashModalOpen: boolean;
+  joinSpaceModalOpen: boolean;
+  shareSpaceModalOpen: boolean;
+  cloudMigrationModalOpen: boolean;
+  pendingInviteCode: string;
   streakReminderEnabled: boolean;
   hapticsEnabled: boolean;
   onboardingCompleted: boolean;
+
+  // Cloud & Auth (Tahap 2)
+  authUser: AuthUserProfile | null;
+  authLoading: boolean;
+  syncState: 'idle' | 'syncing' | 'error';
+  syncMessage: string | null;
+  pendingSyncCount: number;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -137,6 +172,7 @@ interface AppState {
   setSelectedMapPhotoId: (photoId: string | null) => void;
 
   switchSpace: (spaceId: string) => void;
+  setViewAllSpaces: (enabled: boolean) => void;
   createSpace: (params: { name: string; type: SpaceMode; themeId: ThemePresetId }) => void;
   renameActiveSpace: (name: string) => void;
   deleteSpace: (spaceId: string) => Promise<void>;
@@ -164,7 +200,19 @@ interface AppState {
   setYearHeatmapOpen: (open: boolean) => void;
   setMembersModalOpen: (open: boolean) => void;
   setTrashModalOpen: (open: boolean) => void;
+  setJoinSpaceModalOpen: (open: boolean, prefillCode?: string) => void;
+  setShareSpaceModalOpen: (open: boolean) => void;
+  setCloudMigrationModalOpen: (open: boolean) => void;
   dismissOnThisDay: () => void;
+
+  // Cloud Auth & Sync Actions (Tahap 2)
+  signInWithGoogle: () => Promise<boolean>;
+  signOutGoogle: () => Promise<void>;
+  triggerCloudSync: () => Promise<void>;
+  enableCloudSyncForSpace: (spaceId: string) => Promise<string | null>;
+  migrateLocalSpacesToCloud: (spaceIds: string[]) => Promise<void>;
+  joinSpaceByCode: (rawCode: string) => Promise<boolean>;
+  leaveSharedSpace: (spaceId: string) => Promise<void>;
   jumpToTodayMonth: () => void;
 
   submitPap: (params: {
@@ -237,6 +285,55 @@ interface AppState {
 
 const nowDate = new Date();
 
+let unsubAuth: (() => void) | null = null;
+let unsubSharedSpaces: (() => void) | null = null;
+const spaceContentUnsubs = new Map<string, () => void>();
+
+function teardownCloudListeners(includeAuth = false): void {
+  if (unsubSharedSpaces) {
+    unsubSharedSpaces();
+    unsubSharedSpaces = null;
+  }
+  spaceContentUnsubs.forEach((unsub) => unsub());
+  spaceContentUnsubs.clear();
+  if (includeAuth && unsubAuth) {
+    unsubAuth();
+    unsubAuth = null;
+  }
+}
+
+function findPhotoSpaceId(
+  photosBySpace: Record<string, PapPhoto[]>,
+  fallbackSpaceId: string,
+  photoId: string
+): string {
+  if ((photosBySpace[fallbackSpaceId] ?? []).some((p) => p.id === photoId)) {
+    return fallbackSpaceId;
+  }
+  for (const [sid, list] of Object.entries(photosBySpace)) {
+    if (list.some((p) => p.id === photoId)) {
+      return sid;
+    }
+  }
+  return fallbackSpaceId;
+}
+
+function findDateSpaceId(
+  datesBySpace: Record<string, ImportantDate[]>,
+  fallbackSpaceId: string,
+  dateId: string
+): string {
+  if ((datesBySpace[fallbackSpaceId] ?? []).some((d) => d.id === dateId)) {
+    return fallbackSpaceId;
+  }
+  for (const [sid, list] of Object.entries(datesBySpace)) {
+    if (list.some((d) => d.id === dateId)) {
+      return sid;
+    }
+  }
+  return fallbackSpaceId;
+}
+
 function syncWidgetForSpace(state: {
   spaces: Space[];
   activeSpaceId: string;
@@ -280,6 +377,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   storageBytes: 0,
 
   activeTab: 'calendar',
+  viewAllSpaces: false,
   tabMinimized: false,
   calYear: nowDate.getFullYear(),
   calMonth: nowDate.getMonth() + 1,
@@ -314,9 +412,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   yearHeatmapOpen: false,
   membersModalOpen: false,
   trashModalOpen: false,
+  joinSpaceModalOpen: false,
+  shareSpaceModalOpen: false,
+  cloudMigrationModalOpen: false,
+  pendingInviteCode: '',
   streakReminderEnabled: false,
   hapticsEnabled: true,
   onboardingCompleted: true,
+
+  authUser: null,
+  authLoading: false,
+  syncState: 'idle',
+  syncMessage: null,
+  pendingSyncCount: 0,
 
   bootstrap: async () => {
     getDatabase();
@@ -351,6 +459,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const spaces = spaceRepository.getAllSpaces();
     const savedActiveId = spaceRepository.getPreference('activeSpaceId');
+    const savedViewAll = spaceRepository.getPreference('viewAllSpaces') === 'true';
     const savedDark = spaceRepository.getPreference('darkMode') === 'true';
     const streakReminderEnabled =
       spaceRepository.getPreference('streakReminderEnabled') === 'true';
@@ -359,6 +468,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const localUserName = spaceRepository.getLocalUserName();
     const activeSpaceId =
       spaces.find((s) => s.id === savedActiveId)?.id ?? spaces[0]?.id ?? '';
+    const pendingSyncCount = syncQueueRepository.getPendingCount();
 
     const photosBySpace: Record<string, PapPhoto[]> = {};
     const trashedBySpace: Record<string, PapPhoto[]> = {};
@@ -381,6 +491,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       streakReminderEnabled,
       hapticsEnabled: hapticsPref,
       localUserName,
+      viewAllSpaces: spaces.length > 1 ? savedViewAll : false,
       spaces,
       activeSpaceId,
       photosBySpace,
@@ -388,9 +499,109 @@ export const useAppStore = create<AppState>((set, get) => ({
       datesBySpace,
       onThisDayBySpace,
       storageBytes,
+      pendingSyncCount,
     });
 
     syncWidgetForSpace({ spaces, activeSpaceId, photosBySpace, datesBySpace });
+
+    if (!unsubAuth) {
+      unsubAuth = subscribeAuthState((fbUser) => {
+        teardownCloudListeners(false);
+        set({ authUser: fbUser });
+        if (!fbUser) return;
+
+        if (get().localUserName === 'Kamu' && fbUser.displayName) {
+          spaceRepository.setLocalUserName(fbUser.displayName);
+          set({ localUserName: fbUser.displayName });
+        }
+
+        unsubSharedSpaces = subscribeUserSharedSpaces(
+          fbUser.uid,
+          (remoteSpaces) => {
+            for (const rs of remoteSpaces) {
+              spaceRepository.upsertCloudSpace(rs);
+            }
+            const refreshedSpaces = spaceRepository.getAllSpaces();
+            set((prev) => {
+              const photosMap = { ...prev.photosBySpace };
+              const trashedMap = { ...prev.trashedBySpace };
+              const datesMap = { ...prev.datesBySpace };
+              const otdMap = { ...prev.onThisDayBySpace };
+              for (const sp of refreshedSpaces) {
+                if (!photosMap[sp.id]) photosMap[sp.id] = photoRepository.getPhotosBySpace(sp.id);
+                if (!trashedMap[sp.id]) trashedMap[sp.id] = photoRepository.getTrashedPhotos(sp.id);
+                if (!datesMap[sp.id]) datesMap[sp.id] = dateRepository.getDatesBySpace(sp.id);
+                if (otdMap[sp.id] === undefined) otdMap[sp.id] = photoRepository.getOnThisDayMemory(sp.id);
+              }
+              return {
+                spaces: refreshedSpaces,
+                photosBySpace: photosMap,
+                trashedBySpace: trashedMap,
+                datesBySpace: datesMap,
+                onThisDayBySpace: otdMap,
+              };
+            });
+
+            const remoteIds = new Set(remoteSpaces.map((s) => s.id));
+            for (const [subSpaceId, unsub] of spaceContentUnsubs.entries()) {
+              if (!remoteIds.has(subSpaceId)) {
+                unsub();
+                spaceContentUnsubs.delete(subSpaceId);
+              }
+            }
+
+            for (const rSpace of remoteSpaces) {
+              if (spaceContentUnsubs.has(rSpace.id)) continue;
+              const unsubContent = subscribeSharedSpaceContent(rSpace.id, fbUser.uid, {
+                onPhotosAndComments: (remotePhotos, remoteComments) => {
+                  for (const rp of remotePhotos) {
+                    photoRepository.upsertRemotePhoto(rp);
+                  }
+                  for (const rc of remoteComments) {
+                    photoRepository.upsertRemoteComment(rc);
+                  }
+                  const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
+                  const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
+                  set((prev) => ({
+                    photosBySpace: { ...prev.photosBySpace, [rSpace.id]: activePhotos },
+                    trashedBySpace: { ...prev.trashedBySpace, [rSpace.id]: trashedPhotos },
+                    onThisDayBySpace: {
+                      ...prev.onThisDayBySpace,
+                      [rSpace.id]: photoRepository.getOnThisDayMemory(rSpace.id),
+                    },
+                  }));
+
+                  void syncMissingOrUpdatedMediaForSpace(rSpace, activePhotos, () => {
+                    const updatedPhotos = photoRepository.getPhotosBySpace(rSpace.id);
+                    void calculateLocalPhotosStorageBytes().then((bytes) => {
+                      set((prev) => ({
+                        storageBytes: bytes,
+                        photosBySpace: { ...prev.photosBySpace, [rSpace.id]: updatedPhotos },
+                      }));
+                    });
+                  });
+                },
+                onDates: (remoteDates) => {
+                  for (const rd of remoteDates) {
+                    dateRepository.upsertRemoteDate(rd);
+                  }
+                  const refreshedDates = dateRepository.getDatesBySpace(rSpace.id);
+                  set((prev) => ({
+                    datesBySpace: { ...prev.datesBySpace, [rSpace.id]: refreshedDates },
+                  }));
+                },
+              });
+              spaceContentUnsubs.set(rSpace.id, unsubContent);
+            }
+          },
+          (err) => {
+            set({ syncState: 'error', syncMessage: err.message });
+          }
+        );
+
+        void get().triggerCloudSync();
+      });
+    }
   },
 
   completeOnboarding: async ({ userName, spaceName, spaceType, themeId, mode }) => {
@@ -469,8 +680,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get();
     if (!state.spaces.some((s) => s.id === spaceId)) return;
     spaceRepository.setPreference('activeSpaceId', spaceId);
+    spaceRepository.setPreference('viewAllSpaces', 'false');
     set({
       activeSpaceId: spaceId,
+      viewAllSpaces: false,
       archiveSenderFilter: 'all',
       selectedMapPhotoId: null,
       dismissedOnThisDay: false,
@@ -486,9 +699,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  setViewAllSpaces: (enabled) => {
+    const state = get();
+    const next = enabled && state.spaces.length > 1;
+    spaceRepository.setPreference('viewAllSpaces', next ? 'true' : 'false');
+    set({
+      viewAllSpaces: next,
+      spaceSwitcherOpen: false,
+      archiveSenderFilter: 'all',
+      selectedMapPhotoId: null,
+      tabMinimized: false,
+      photoStackTarget: null,
+    });
+  },
+
   createSpace: ({ name, type, themeId }) => {
-    const created = spaceRepository.createSpace({ name, type, themeId });
+    const { localUserName, authUser } = get();
+    const created = spaceRepository.createSpace({
+      name,
+      type,
+      themeId,
+      ownerName: localUserName,
+      ownerUid: authUser?.uid ?? null,
+      isShared: false,
+    });
     spaceRepository.setPreference('activeSpaceId', created.id);
+    spaceRepository.setPreference('viewAllSpaces', 'false');
     set((state) => {
       const spaces = [...state.spaces, created];
       const photosBySpace = { ...state.photosBySpace, [created.id]: [] };
@@ -499,6 +735,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         spaces,
         activeSpaceId: created.id,
+        viewAllSpaces: false,
         photosBySpace,
         trashedBySpace,
         datesBySpace,
@@ -515,7 +752,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   renameActiveSpace: (name) => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const { activeSpaceId } = get();
+    const { activeSpaceId, spaces: curSpaces, authUser } = get();
+    const activeSpace = curSpaces.find((s) => s.id === activeSpaceId);
     spaceRepository.renameSpace(activeSpaceId, trimmed);
     set((state) => {
       const spaces = state.spaces.map((s) =>
@@ -524,6 +762,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncWidgetForSpace({ ...state, spaces });
       return { spaces };
     });
+    if (activeSpace && shouldSyncSpaceToCloud(activeSpace) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'space',
+        entityId: activeSpaceId,
+        spaceId: activeSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast(`Nama Space diubah menjadi "${trimmed}"`);
   },
 
@@ -544,6 +792,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     spaceRepository.deleteSpace(spaceId);
+    syncQueueRepository.removeBySpace(spaceId);
     await deleteSpacePhotoDir(spaceId);
     const storageBytes = await calculateLocalPhotosStorageBytes();
 
@@ -647,6 +896,24 @@ export const useAppStore = create<AppState>((set, get) => ({
         membersModalOpen: false,
       };
     });
+    if (shouldSyncSpaceToCloud(space) && state.authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'space',
+        entityId: space.id,
+        spaceId: space.id,
+        operation: 'upsert',
+      });
+      for (const d of createdAutoDates) {
+        syncQueueRepository.enqueue({
+          entityType: 'date',
+          entityId: d.id,
+          spaceId: space.id,
+          operation: 'upsert',
+        });
+      }
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Daftar anggota & ulang tahun otomatis diperbarui');
   },
 
@@ -713,7 +980,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setSpaceTheme: (themeId) => {
-    const { activeSpaceId } = get();
+    const { activeSpaceId, spaces: curSpaces, authUser } = get();
+    const targetSpace = curSpaces.find((s) => s.id === activeSpaceId);
     spaceRepository.updateTheme(activeSpaceId, themeId);
     set((state) => {
       const spaces = state.spaces.map((s) =>
@@ -722,23 +990,44 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncWidgetForSpace({ ...state, spaces });
       return { spaces };
     });
+    if (targetSpace && shouldSyncSpaceToCloud(targetSpace) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'space',
+        entityId: activeSpaceId,
+        spaceId: activeSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Warna tema Space diperbarui');
   },
 
   setSpaceFrame: (frameStyle) => {
-    const { activeSpaceId } = get();
+    const { activeSpaceId, spaces: curSpaces, authUser } = get();
+    const targetSpace = curSpaces.find((s) => s.id === activeSpaceId);
     spaceRepository.updateFrameStyle(activeSpaceId, frameStyle);
     set((state) => ({
       spaces: state.spaces.map((s) =>
         s.id === activeSpaceId ? { ...s, frameStyle } : s
       ),
     }));
+    if (targetSpace && shouldSyncSpaceToCloud(targetSpace) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'space',
+        entityId: activeSpaceId,
+        spaceId: activeSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     const label = frameStyle.charAt(0).toUpperCase() + frameStyle.slice(1);
     get().showToast(`Frame kalender: ${label}`);
   },
 
   toggleSpaceHd: () => {
-    const { activeSpaceId, spaces } = get();
+    const { activeSpaceId, spaces, authUser } = get();
     const cur = spaces.find((s) => s.id === activeSpaceId);
     if (!cur) return;
     const nextHd = !cur.hdQuality;
@@ -748,6 +1037,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         s.id === activeSpaceId ? { ...s, hdQuality: nextHd } : s
       ),
     }));
+    if (shouldSyncSpaceToCloud(cur) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'space',
+        entityId: activeSpaceId,
+        spaceId: activeSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast(nextHd ? 'Foto HD Original aktif' : 'Kualitas WebP hemat aktif');
   },
 
@@ -770,6 +1069,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setYearHeatmapOpen: (open) => set({ yearHeatmapOpen: open }),
   setMembersModalOpen: (open) => set({ membersModalOpen: open }),
   setTrashModalOpen: (open) => set({ trashModalOpen: open }),
+  setJoinSpaceModalOpen: (open, prefillCode = '') =>
+    set({ joinSpaceModalOpen: open, pendingInviteCode: open ? prefillCode : '' }),
+  setShareSpaceModalOpen: (open) => set({ shareSpaceModalOpen: open }),
+  setCloudMigrationModalOpen: (open) => set({ cloudMigrationModalOpen: open }),
   dismissOnThisDay: () => set({ dismissedOnThisDay: true }),
   jumpToTodayMonth: () => {
     const now = new Date();
@@ -820,16 +1123,23 @@ export const useAppStore = create<AppState>((set, get) => ({
           targetSpace.hdQuality
         );
 
+    const isSharedTarget = shouldSyncSpaceToCloud(targetSpace);
+    const actorUid = state.authUser?.uid ?? targetSpace.members[0]?.id ?? 'local-user';
+    const actorName = state.authUser?.displayName || state.localUserName || 'Kamu';
+
     const newPhoto: PapPhoto = {
       id: photoId,
       spaceId: targetSpace.id,
       dateKey: effectiveDateKey,
-      senderId: targetSpace.members[0]?.id ?? 'local-user',
-      senderName: state.localUserName || 'Kamu',
+      senderId: actorUid,
+      senderName: actorName,
       capturedAt: nowIso,
       timeLabel: formatTimeHHMM(now),
       localPath: savedFile.relativePath,
       remoteUrl: null,
+      r2Key: null,
+      mediaVersion: 1,
+      localMediaVersion: 1,
       caption: caption.trim() || 'PAP harian',
       location,
       special,
@@ -839,13 +1149,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       sizeLabel: savedFile.sizeLabel,
       reactions: { '❤️': 1, '😂': 0, '🔥': 0, '🥹': 0 },
       myReacts: ['❤️'],
+      reactionsByUser: { [actorUid]: ['❤️'] },
       comments: [],
       focalX,
       focalY,
       faceCount,
       smileScore,
       moodTag,
-      syncStatus: 'local_only',
+      syncStatus: isSharedTarget ? 'pending_sync' : 'local_only',
       createdAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,
@@ -862,6 +1173,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     photoRepository.insertPhoto(newPhoto);
     spaceRepository.updateStreak(targetSpace.id, nextStreak);
     spaceRepository.setPreference('activeSpaceId', targetSpace.id);
+    if (isSharedTarget && state.authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: newPhoto.id,
+        spaceId: targetSpace.id,
+        operation: 'upsert',
+      });
+    }
 
     const updatedStorageBytes = await calculateLocalPhotosStorageBytes();
 
@@ -907,6 +1226,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     setTimeout(() => {
       set({ lastAddedDateKey: null });
     }, 1000);
+
+    if (isSharedTarget && state.authUser) {
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
   },
 
   submitBatchPaps: async (items) => {
@@ -932,17 +1256,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         stripExif: item.location === null,
       });
 
+      const isSharedBatch = shouldSyncSpaceToCloud(targetSpace);
+      const actorUid = state.authUser?.uid ?? targetSpace.members[0]?.id ?? 'local-user';
+      const actorName = state.authUser?.displayName || state.localUserName || 'Kamu';
       const effectiveDate = /^\d{4}-\d{2}-\d{2}$/.test(item.dateKey) ? item.dateKey : todayKey;
       const newPhoto: PapPhoto = {
         id: photoId,
         spaceId: targetSpace.id,
         dateKey: effectiveDate,
-        senderId: targetSpace.members[0]?.id ?? 'local-user',
-        senderName: state.localUserName || 'Kamu',
+        senderId: actorUid,
+        senderName: actorName,
         capturedAt: nowIso,
         timeLabel: formatTimeHHMM(now),
         localPath: savedFile.relativePath,
         remoteUrl: null,
+        r2Key: null,
+        mediaVersion: 1,
+        localMediaVersion: 1,
         caption: item.caption?.trim() || 'Impor kenangan',
         location: item.location,
         special: false,
@@ -952,19 +1282,28 @@ export const useAppStore = create<AppState>((set, get) => ({
         sizeLabel: savedFile.sizeLabel,
         reactions: { '❤️': 0, '😂': 0, '🔥': 0, '🥹': 0 },
         myReacts: [],
+        reactionsByUser: {},
         comments: [],
         focalX: item.focalX,
         focalY: item.focalY,
         faceCount: item.faceCount,
         smileScore: item.smileScore,
         moodTag: null,
-        syncStatus: 'local_only',
+        syncStatus: isSharedBatch ? 'pending_sync' : 'local_only',
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,
       };
 
       photoRepository.insertPhoto(newPhoto);
+      if (isSharedBatch && state.authUser) {
+        syncQueueRepository.enqueue({
+          entityType: 'photo',
+          entityId: newPhoto.id,
+          spaceId: targetSpace.id,
+          operation: 'upsert',
+        });
+      }
       createdPhotos.push(newPhoto);
       runningStreak = computeNextStreakAfterAdd(
         runningStreak,
@@ -1012,11 +1351,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     triggerHaptic('success');
     get().triggerConfetti();
     get().showToast(`${createdPhotos.length} foto berhasil diimpor ke ${targetSpace.name}`);
+    if (shouldSyncSpaceToCloud(targetSpace) && state.authUser) {
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     return createdPhotos.length;
   },
 
   updatePapDetails: ({ photoId, caption, location, sticker, focalX, focalY, moodTag }) => {
-    const { activeSpaceId } = get();
+    const { activeSpaceId, photosBySpace, spaces, authUser } = get();
+    const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
+    const targetSpace = spaces.find((s) => s.id === targetSpaceId);
     const cleanedCaption = caption.trim() || 'PAP harian';
     photoRepository.updatePhotoDetails(photoId, {
       caption: cleanedCaption,
@@ -1027,9 +1372,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       moodTag,
     });
     set((state) => {
-      const photosBySpace = {
+      const photosBySpaceNext = {
         ...state.photosBySpace,
-        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+        [targetSpaceId]: (state.photosBySpace[targetSpaceId] ?? []).map((p) =>
           p.id === photoId
             ? {
                 ...p,
@@ -1043,9 +1388,19 @@ export const useAppStore = create<AppState>((set, get) => ({
             : p
         ),
       };
-      syncWidgetForSpace({ ...state, photosBySpace });
-      return { photosBySpace };
+      syncWidgetForSpace({ ...state, photosBySpace: photosBySpaceNext });
+      return { photosBySpace: photosBySpaceNext };
     });
+    if (targetSpace && shouldSyncSpaceToCloud(targetSpace) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photoId,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Detail PAP diperbarui');
   },
 
@@ -1087,27 +1442,41 @@ export const useAppStore = create<AppState>((set, get) => ({
         photoStackTarget: null,
       };
     });
+    const targetSpace = get().spaces.find((s) => s.id === photo.spaceId);
+    if (targetSpace && shouldSyncSpaceToCloud(targetSpace) && get().authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photo.id,
+        spaceId: photo.spaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('PAP dipindahkan ke Baru Dihapus (30 hari)');
   },
 
   restoreTrashedPap: async (photoId) => {
-    const { activeSpaceId, trashedBySpace } = get();
-    const target = (trashedBySpace[activeSpaceId] ?? []).find((p) => p.id === photoId);
+    const { activeSpaceId, trashedBySpace, authUser } = get();
+    const targetSpaceId = findPhotoSpaceId(trashedBySpace, activeSpaceId, photoId);
+    const target = (trashedBySpace[targetSpaceId] ?? []).find((p) => p.id === photoId);
     if (!target) return;
 
     photoRepository.restorePhoto(photoId);
     const todayKey = getTodayDateKey();
 
     set((state) => {
-      const nextTrashed = (state.trashedBySpace[activeSpaceId] ?? []).filter((p) => p.id !== photoId);
+      const nextTrashed = (state.trashedBySpace[targetSpaceId] ?? []).filter(
+        (p) => p.id !== photoId
+      );
       const restored: PapPhoto = { ...target, deletedAt: null };
-      const nextPhotos = [restored, ...(state.photosBySpace[activeSpaceId] ?? [])];
-      const space = state.spaces.find((s) => s.id === activeSpaceId);
+      const nextPhotos = [restored, ...(state.photosBySpace[targetSpaceId] ?? [])];
+      const space = state.spaces.find((s) => s.id === targetSpaceId);
       let spaces = state.spaces;
       if (space) {
         const nextStreak = computeNextStreakAfterAdd(
           space.streakDays,
-          (state.photosBySpace[activeSpaceId] ?? []).map((p) => p.dateKey),
+          (state.photosBySpace[targetSpaceId] ?? []).map((p) => p.dateKey),
           restored.dateKey,
           todayKey
         );
@@ -1118,8 +1487,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           );
         }
       }
-      const photosBySpace = { ...state.photosBySpace, [activeSpaceId]: nextPhotos };
-      const trashedBySpaceNext = { ...state.trashedBySpace, [activeSpaceId]: nextTrashed };
+      const photosBySpace = { ...state.photosBySpace, [targetSpaceId]: nextPhotos };
+      const trashedBySpaceNext = { ...state.trashedBySpace, [targetSpaceId]: nextTrashed };
       syncWidgetForSpace({ ...state, spaces, photosBySpace });
       return {
         spaces,
@@ -1127,10 +1496,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         trashedBySpace: trashedBySpaceNext,
       };
     });
+    const space = get().spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photoId,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('PAP berhasil dipulihkan ke kalender');
   },
 
   permanentlyDeleteTrashedPap: async (photo) => {
+    const space = get().spaces.find((s) => s.id === photo.spaceId);
+    const isShared = space ? shouldSyncSpaceToCloud(space) : false;
     await photoRepository.permanentlyDeletePhoto(photo);
     const storageBytes = await calculateLocalPhotosStorageBytes();
     set((state) => ({
@@ -1142,14 +1524,36 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       },
     }));
+    if (isShared && get().authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photo.id,
+        spaceId: photo.spaceId,
+        operation: 'purge_media',
+        payload: { r2Key: photo.r2Key ?? null },
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Foto dihapus permanen dari perangkat');
   },
 
   emptyTrashForActiveSpace: async () => {
-    const { activeSpaceId, trashedBySpace } = get();
+    const { activeSpaceId, trashedBySpace, spaces, authUser } = get();
     const items = trashedBySpace[activeSpaceId] ?? [];
+    const space = spaces.find((s) => s.id === activeSpaceId);
+    const isShared = space ? shouldSyncSpaceToCloud(space) : false;
     for (const p of items) {
       await photoRepository.permanentlyDeletePhoto(p);
+      if (isShared && authUser) {
+        syncQueueRepository.enqueue({
+          entityType: 'photo',
+          entityId: p.id,
+          spaceId: p.spaceId,
+          operation: 'purge_media',
+          payload: { r2Key: p.r2Key ?? null },
+        });
+      }
     }
     const storageBytes = await calculateLocalPhotosStorageBytes();
     set((state) => ({
@@ -1158,13 +1562,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...state.trashedBySpace,
         [activeSpaceId]: [],
       },
+      pendingSyncCount: syncQueueRepository.getPendingCount(),
     }));
+    if (isShared && authUser) {
+      void get().triggerCloudSync();
+    }
     get().showToast('Folder Baru Dihapus dikosongkan');
   },
 
   toggleSpecial: (photoId) => {
-    const { activeSpaceId, photosBySpace } = get();
-    const list = photosBySpace[activeSpaceId] ?? [];
+    const { activeSpaceId, photosBySpace, spaces, authUser } = get();
+    const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
+    const list = photosBySpace[targetSpaceId] ?? [];
     const target = list.find((p) => p.id === photoId);
     if (!target) return;
 
@@ -1175,11 +1584,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       photosBySpace: {
         ...state.photosBySpace,
-        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+        [targetSpaceId]: (state.photosBySpace[targetSpaceId] ?? []).map((p) =>
           p.id === photoId ? { ...p, special: nextSpecial, sticker: nextSticker } : p
         ),
       },
     }));
+
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photoId,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
 
     if (nextSpecial) {
       get().triggerConfetti();
@@ -1190,60 +1611,110 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   toggleReaction: (photoId, emoji) => {
-    const { activeSpaceId, photosBySpace } = get();
-    const list = photosBySpace[activeSpaceId] ?? [];
+    const { activeSpaceId, photosBySpace, spaces, authUser } = get();
+    const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
+    const list = photosBySpace[targetSpaceId] ?? [];
     const target = list.find((p) => p.id === photoId);
     if (!target) return;
 
-    const already = target.myReacts.includes(emoji);
-    const nextMyReacts = already
-      ? target.myReacts.filter((r) => r !== emoji)
-      : [...target.myReacts, emoji];
-    const nextReactions = {
-      ...target.reactions,
-      [emoji]: Math.max(0, (target.reactions[emoji] ?? 0) + (already ? -1 : 1)),
+    const actorId = authUser?.uid ?? 'local-user';
+    const baseMap: Record<string, ReactionEmoji[]> = {
+      ...(target.reactionsByUser ?? { [actorId]: target.myReacts }),
     };
+    const currentMine = baseMap[actorId] ?? target.myReacts;
+    const already = currentMine.includes(emoji);
+    const nextMine = already
+      ? currentMine.filter((r) => r !== emoji)
+      : [...currentMine, emoji];
+    baseMap[actorId] = nextMine;
 
-    photoRepository.updateReactions(photoId, nextReactions, nextMyReacts);
+    const aggregated = target.reactionsByUser
+      ? aggregateReactionsFromMap(baseMap, actorId)
+      : {
+          reactions: {
+            ...target.reactions,
+            [emoji]: Math.max(0, (target.reactions[emoji] ?? 0) + (already ? -1 : 1)),
+          },
+          myReacts: nextMine,
+        };
+
+    photoRepository.updateReactions(
+      photoId,
+      aggregated.reactions,
+      aggregated.myReacts,
+      baseMap
+    );
     set((state) => ({
       photosBySpace: {
         ...state.photosBySpace,
-        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+        [targetSpaceId]: (state.photosBySpace[targetSpaceId] ?? []).map((p) =>
           p.id === photoId
-            ? { ...p, reactions: nextReactions, myReacts: nextMyReacts }
+            ? {
+                ...p,
+                reactions: aggregated.reactions,
+                myReacts: aggregated.myReacts,
+                reactionsByUser: baseMap,
+              }
             : p
         ),
       },
     }));
+
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'photo',
+        entityId: photoId,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
   },
 
   addComment: (photoId, text) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    const { activeSpaceId, localUserName } = get();
+    const { activeSpaceId, photosBySpace, spaces, authUser, localUserName } = get();
+    const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
     const comment = photoRepository.addComment({
       photoId,
-      authorId: 'local-user',
-      authorName: localUserName || 'Kamu',
+      authorId: authUser?.uid ?? 'local-user',
+      authorName: authUser?.displayName || localUserName || 'Kamu',
       text: trimmed,
     });
     set((state) => ({
       photosBySpace: {
         ...state.photosBySpace,
-        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+        [targetSpaceId]: (state.photosBySpace[targetSpaceId] ?? []).map((p) =>
           p.id === photoId ? { ...p, comments: [...p.comments, comment] } : p
         ),
       },
     }));
+
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'comment',
+        entityId: comment.id,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+        payload: comment,
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
   },
 
   deleteComment: (photoId, commentId) => {
-    const { activeSpaceId } = get();
+    const { activeSpaceId, photosBySpace } = get();
+    const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
     photoRepository.deleteComment(commentId);
     set((state) => ({
       photosBySpace: {
         ...state.photosBySpace,
-        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+        [targetSpaceId]: (state.photosBySpace[targetSpaceId] ?? []).map((p) =>
           p.id === photoId
             ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) }
             : p
@@ -1254,7 +1725,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   addImportantDate: async ({ title, dateIso, category }) => {
-    const { activeSpaceId, spaces } = get();
+    const { activeSpaceId, spaces, authUser } = get();
     const space = spaces.find((s) => s.id === activeSpaceId);
     if (!space) return;
 
@@ -1285,6 +1756,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         addDateOpen: false,
       };
     });
+    if (shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'date',
+        entityId: created.id,
+        spaceId: activeSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast(
       notificationId
         ? 'Tanggal penting & pengingat H-1 ditambahkan'
@@ -1294,8 +1775,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   toggleDateReminder: async (dateId) => {
     const { activeSpaceId, datesBySpace, spaces } = get();
-    const space = spaces.find((s) => s.id === activeSpaceId);
-    const list = datesBySpace[activeSpaceId] ?? [];
+    const targetSpaceId = findDateSpaceId(datesBySpace, activeSpaceId, dateId);
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    const list = datesBySpace[targetSpaceId] ?? [];
     const target = list.find((d) => d.id === dateId);
     if (!space || !target) return;
 
@@ -1317,7 +1799,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       datesBySpace: {
         ...state.datesBySpace,
-        [activeSpaceId]: (state.datesBySpace[activeSpaceId] ?? []).map((d) =>
+        [targetSpaceId]: (state.datesBySpace[targetSpaceId] ?? []).map((d) =>
           d.id === dateId
             ? { ...d, reminderEnabled: nextEnabled, notificationId: nextNotificationId }
             : d
@@ -1328,8 +1810,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteImportantDate: async (dateId) => {
-    const { activeSpaceId, datesBySpace } = get();
-    const target = (datesBySpace[activeSpaceId] ?? []).find((d) => d.id === dateId);
+    const { activeSpaceId, datesBySpace, spaces, authUser } = get();
+    const targetSpaceId = findDateSpaceId(datesBySpace, activeSpaceId, dateId);
+    const target = (datesBySpace[targetSpaceId] ?? []).find((d) => d.id === dateId);
     if (target?.notificationId) {
       await cancelScheduledReminder(target.notificationId);
     }
@@ -1337,18 +1820,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       datesBySpace: {
         ...state.datesBySpace,
-        [activeSpaceId]: (state.datesBySpace[activeSpaceId] ?? []).filter(
+        [targetSpaceId]: (state.datesBySpace[targetSpaceId] ?? []).filter(
           (d) => d.id !== dateId
         ),
       },
     }));
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'date',
+        entityId: dateId,
+        spaceId: targetSpaceId,
+        operation: 'delete',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Tanggal penting dihapus');
   },
 
   updateImportantDate: async ({ dateId, title, dateIso, category }) => {
-    const { activeSpaceId, datesBySpace, spaces } = get();
-    const space = spaces.find((s) => s.id === activeSpaceId);
-    const target = (datesBySpace[activeSpaceId] ?? []).find((d) => d.id === dateId);
+    const { activeSpaceId, datesBySpace, spaces, authUser } = get();
+    const targetSpaceId = findDateSpaceId(datesBySpace, activeSpaceId, dateId);
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    const target = (datesBySpace[targetSpaceId] ?? []).find((d) => d.id === dateId);
     if (!space || !target) return;
 
     await cancelScheduledReminder(target.notificationId);
@@ -1370,7 +1865,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     set((state) => {
-      const nextDates = (state.datesBySpace[activeSpaceId] ?? []).map((d) =>
+      const nextDates = (state.datesBySpace[targetSpaceId] ?? []).map((d) =>
         d.id === dateId
           ? {
               ...d,
@@ -1381,7 +1876,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : d
       );
-      const datesBySpaceNext = { ...state.datesBySpace, [activeSpaceId]: nextDates };
+      const datesBySpaceNext = { ...state.datesBySpace, [targetSpaceId]: nextDates };
       syncWidgetForSpace({ ...state, datesBySpace: datesBySpaceNext });
       return {
         datesBySpace: datesBySpaceNext,
@@ -1389,6 +1884,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         editingDate: null,
       };
     });
+    if (shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'date',
+        entityId: dateId,
+        spaceId: targetSpaceId,
+        operation: 'upsert',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Tanggal penting diperbarui');
   },
 
@@ -1465,6 +1970,225 @@ export const useAppStore = create<AppState>((set, get) => ({
       toastMessage: message,
       toastNonce: state.toastNonce + 1,
     })),
+
+  signInWithGoogle: async () => {
+    set({ authLoading: true });
+    try {
+      const profile = await signInWithGoogleAccount();
+      if (!profile) {
+        return false;
+      }
+      set({ authUser: profile });
+      if (get().localUserName === 'Kamu' && profile.displayName) {
+        spaceRepository.setLocalUserName(profile.displayName);
+        set({ localUserName: profile.displayName });
+      }
+      const unshared = get().spaces.filter(
+        (s) => s.type !== 'personal' && !s.isShared
+      );
+      if (unshared.length > 0) {
+        set({ cloudMigrationModalOpen: true });
+      }
+      get().showToast(`Masuk sebagai ${profile.displayName}`);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google';
+      get().showToast(msg);
+      return false;
+    } finally {
+      set({ authLoading: false });
+    }
+  },
+
+  signOutGoogle: async () => {
+    set({ authLoading: true });
+    try {
+      teardownCloudListeners(false);
+      await signOutGoogleAccount();
+      set({ authUser: null, syncState: 'idle', syncMessage: null });
+      get().showToast('Keluar dari akun Google. Data lokal tetap aman');
+    } catch {
+      get().showToast('Gagal keluar dari akun Google');
+    } finally {
+      set({ authLoading: false });
+    }
+  },
+
+  triggerCloudSync: async () => {
+    const { authUser, spaces, photosBySpace } = get();
+    if (!authUser) return;
+    set({ syncState: 'syncing', syncMessage: 'Menyinkronkan...' });
+    try {
+      const res = await processSyncQueue(authUser);
+      for (const sp of spaces) {
+        if (!shouldSyncSpaceToCloud(sp)) continue;
+        const list = photosBySpace[sp.id] ?? [];
+        await syncMissingOrUpdatedMediaForSpace(sp, list, () => {
+          const updated = photoRepository.getPhotosBySpace(sp.id);
+          set((prev) => ({
+            photosBySpace: { ...prev.photosBySpace, [sp.id]: updated },
+          }));
+        });
+      }
+      const storageBytes = await calculateLocalPhotosStorageBytes();
+      set({
+        syncState: res.failed > 0 ? 'error' : 'idle',
+        syncMessage: res.failed > 0 ? `${res.failed} gagal disinkronkan` : null,
+        pendingSyncCount: res.remaining,
+        storageBytes,
+        spaces: spaceRepository.getAllSpaces(),
+      });
+    } catch (err) {
+      set({
+        syncState: 'error',
+        syncMessage: err instanceof Error ? err.message : 'Gagal sinkronisasi',
+        pendingSyncCount: syncQueueRepository.getPendingCount(),
+      });
+    }
+  },
+
+  enableCloudSyncForSpace: async (spaceId) => {
+    const { authUser, spaces } = get();
+    if (!authUser) {
+      get().showToast('Masuk dengan Google terlebih dahulu');
+      return null;
+    }
+    const target = spaces.find((s) => s.id === spaceId);
+    if (!target || target.type === 'personal') {
+      get().showToast('Album Pribadi tetap 100% lokal');
+      return null;
+    }
+
+    set({ syncState: 'syncing', syncMessage: 'Mengaktifkan Cloud...' });
+    try {
+      if (!target.isShared) {
+        await promoteSpacesToCloud([target.id], authUser);
+      }
+      const latest = spaceRepository.getAllSpaces().find((s) => s.id === target.id) ?? target;
+      const code = await ensureSpaceInviteCode(latest, authUser.uid);
+      spaceRepository.updateCloudMeta(target.id, {
+        isShared: true,
+        inviteCode: code,
+        syncStatus: 'synced',
+      });
+      const updatedSpaces = spaceRepository.getAllSpaces();
+      set((prev) => ({
+        spaces: updatedSpaces,
+        photosBySpace: {
+          ...prev.photosBySpace,
+          [target.id]: photoRepository.getPhotosBySpace(target.id),
+        },
+        syncState: 'idle',
+        syncMessage: null,
+        pendingSyncCount: syncQueueRepository.getPendingCount(),
+      }));
+      get().showToast(`Ruang siap dibagikan · Kode ${code}`);
+      return code;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengaktifkan Cloud';
+      set({ syncState: 'error', syncMessage: msg });
+      get().showToast(msg);
+      return null;
+    }
+  },
+
+  migrateLocalSpacesToCloud: async (spaceIds) => {
+    const { authUser } = get();
+    if (!authUser || spaceIds.length === 0) {
+      set({ cloudMigrationModalOpen: false });
+      return;
+    }
+    set({ syncState: 'syncing', syncMessage: 'Mengunggah ruang lokal...' });
+    try {
+      const count = await promoteSpacesToCloud(spaceIds, authUser);
+      const updatedSpaces = spaceRepository.getAllSpaces();
+      const photosBySpace: Record<string, PapPhoto[]> = { ...get().photosBySpace };
+      for (const sid of spaceIds) {
+        photosBySpace[sid] = photoRepository.getPhotosBySpace(sid);
+      }
+      set({
+        spaces: updatedSpaces,
+        photosBySpace,
+        cloudMigrationModalOpen: false,
+        syncState: 'idle',
+        syncMessage: null,
+        pendingSyncCount: syncQueueRepository.getPendingCount(),
+      });
+      get().showToast(`${count} Ruang Bersama berhasil dihubungkan ke Cloud`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal migrasi ke Cloud';
+      set({ syncState: 'error', syncMessage: msg });
+      get().showToast(msg);
+    }
+  },
+
+  joinSpaceByCode: async (rawCode) => {
+    const { authUser } = get();
+    if (!authUser) {
+      get().showToast('Masuk dengan Google terlebih dahulu');
+      return false;
+    }
+    set({ syncState: 'syncing', syncMessage: 'Bergabung ke ruang...' });
+    try {
+      const joined = await joinSpaceByInviteCode(rawCode, authUser);
+      spaceRepository.upsertCloudSpace(joined);
+      spaceRepository.setPreference('activeSpaceId', joined.id);
+      spaceRepository.setPreference('viewAllSpaces', 'false');
+
+      const spaces = spaceRepository.getAllSpaces();
+      set((prev) => ({
+        spaces,
+        activeSpaceId: joined.id,
+        viewAllSpaces: false,
+        photosBySpace: {
+          ...prev.photosBySpace,
+          [joined.id]: prev.photosBySpace[joined.id] ?? [],
+        },
+        trashedBySpace: {
+          ...prev.trashedBySpace,
+          [joined.id]: prev.trashedBySpace[joined.id] ?? [],
+        },
+        datesBySpace: {
+          ...prev.datesBySpace,
+          [joined.id]: prev.datesBySpace[joined.id] ?? [],
+        },
+        onThisDayBySpace: {
+          ...prev.onThisDayBySpace,
+          [joined.id]: prev.onThisDayBySpace[joined.id] ?? null,
+        },
+        joinSpaceModalOpen: false,
+        pendingInviteCode: '',
+        syncState: 'idle',
+        syncMessage: null,
+      }));
+      get().showToast(`Berhasil bergabung ke "${joined.name}"`);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal bergabung ke ruang';
+      set({ syncState: 'error', syncMessage: msg });
+      get().showToast(msg);
+      return false;
+    }
+  },
+
+  leaveSharedSpace: async (spaceId) => {
+    const { authUser, spaces } = get();
+    const target = spaces.find((s) => s.id === spaceId);
+    if (!target) return;
+    if (spaces.length <= 1) {
+      get().showToast('Minimal harus tersisa 1 Space aktif');
+      return;
+    }
+    try {
+      if (authUser && target.isShared) {
+        await leaveCloudSpace(spaceId, authUser.uid);
+      }
+      await get().deleteSpace(spaceId);
+      set({ shareSpaceModalOpen: false });
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Gagal keluar dari ruang');
+    }
+  },
 
   triggerConfetti: () =>
     set((state) => ({

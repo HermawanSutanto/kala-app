@@ -181,5 +181,15 @@ describe('archive.utils', () => {
         moodFilter: 'bahagia',
       }).map((p) => p.id)
     ).toEqual(['a']);
+
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'personal',
+        allowSenderFilter: true,
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'Nadia',
+      }).map((p) => p.id)
+    ).toEqual(['a']);
   });
 });

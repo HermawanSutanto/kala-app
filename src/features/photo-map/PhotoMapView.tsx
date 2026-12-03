@@ -16,6 +16,10 @@ import type { PapPhoto } from '@/types/domain.types';
 
 interface PhotoMapViewProps {
   photosWithLocation: PapPhoto[];
+  allPhotos?: PapPhoto[];
+  viewAllSpaces?: boolean;
+  spaceColorById?: Record<string, string>;
+  spaceNameById?: Record<string, string>;
 }
 
 interface PinPayload {
@@ -25,6 +29,7 @@ interface PinPayload {
   shortName: string;
   count: number;
   special: boolean;
+  borderColor?: string | null;
   thumbUri: string;
   photoIds: string[];
 }
@@ -37,8 +42,15 @@ const ForwardedWebView = WebView as unknown as React.ForwardRefExoticComponent<
   WebViewProps & React.RefAttributes<WebViewHandle>
 >;
 
-export function PhotoMapView({ photosWithLocation }: PhotoMapViewProps) {
-  const allSpacePhotos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+export function PhotoMapView({
+  photosWithLocation,
+  allPhotos,
+  viewAllSpaces = false,
+  spaceColorById = {},
+  spaceNameById = {},
+}: PhotoMapViewProps) {
+  const activeSpacePhotos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const allSpacePhotos = allPhotos ?? activeSpacePhotos;
   const selectedMapPhotoId = useAppStore((s) => s.selectedMapPhotoId);
   const setSelectedMapPhotoId = useAppStore((s) => s.setSelectedMapPhotoId);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
@@ -115,12 +127,13 @@ export function PhotoMapView({ photosWithLocation }: PhotoMapViewProps) {
         shortName: loc.shortName,
         count: items.length,
         special: items.some((i) => i.special),
+        borderColor: viewAllSpaces ? (spaceColorById[cover.spaceId] ?? null) : null,
         thumbUri: thumbMap[cover.id] ?? '',
         photoIds: items.map((i) => i.id),
       });
     });
     return list;
-  }, [photosWithLocation, thumbMap]);
+  }, [photosWithLocation, thumbMap, viewAllSpaces, spaceColorById]);
 
   // Note: mapHtml intentionally excludes selectedPhoto?.id so WebView never reloads on pin selection.
   const mapHtml = useMemo(() => {
@@ -169,11 +182,12 @@ export function PhotoMapView({ photosWithLocation }: PhotoMapViewProps) {
         const uri = thumbs[coverId] || pin.thumbUri || '';
         const imgHtml = uri ? '<img src="' + uri + '" />' : '';
         const cntHtml = pin.count > 1 ? '<span class="pin-cnt">' + pin.count + '</span>' : '';
+        const customBorder = pin.borderColor ? 'style="border-color:' + pin.borderColor + '"' : '';
         return L.divIcon({
           className: '',
           iconSize: [46, 54],
           iconAnchor: [23, 52],
-          html: '<div class="pin-wrap ' + (isSel ? 'sel' : '') + '"><div class="pin-frame ' + (pin.special ? 'spec' : '') + '">' + imgHtml + '</div>' + cntHtml + '<div class="pin-tail ' + (pin.special ? 'spec' : '') + '"></div></div>'
+          html: '<div class="pin-wrap ' + (isSel ? 'sel' : '') + '"><div class="pin-frame ' + (pin.special && !pin.borderColor ? 'spec' : '') + '" ' + customBorder + '>' + imgHtml + '</div>' + cntHtml + '<div class="pin-tail ' + (pin.special && !pin.borderColor ? 'spec' : '') + '"></div></div>'
         });
       }
 
@@ -306,8 +320,13 @@ export function PhotoMapView({ photosWithLocation }: PhotoMapViewProps) {
         {selectedPhoto && selectedPhoto.location ? (
           <View style={styles.floatRow}>
             <Image
-              source={{ uri: resolvePhotoUri(selectedPhoto.localPath) }}
-              style={styles.floatThumb}
+              source={{ uri: resolvePhotoUri(selectedPhoto.localPath, selectedPhoto.remoteUrl) }}
+              style={[
+                styles.floatThumb,
+                viewAllSpaces && spaceColorById[selectedPhoto.spaceId]
+                  ? { borderWidth: 2, borderColor: spaceColorById[selectedPhoto.spaceId] }
+                  : null,
+              ]}
               contentFit="cover"
             />
             <View style={styles.floatBody}>
@@ -318,6 +337,9 @@ export function PhotoMapView({ photosWithLocation }: PhotoMapViewProps) {
                   style={[styles.floatLocText, { color: spaceTheme.accent, fontFamily: fonts.bold }]}
                 >
                   {selectedPhoto.location.name}
+                  {viewAllSpaces && spaceNameById[selectedPhoto.spaceId]
+                    ? ` · ${spaceNameById[selectedPhoto.spaceId]}`
+                    : ''}
                 </Text>
               </View>
               <Text

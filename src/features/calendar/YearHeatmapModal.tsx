@@ -27,10 +27,19 @@ function YearHeatmapContent({ initialYear }: { initialYear: number }) {
   const setCalendarMonthYear = useAppStore((s) => s.setCalendarMonthYear);
   const calYear = useAppStore((s) => s.calYear);
   const calMonth = useAppStore((s) => s.calMonth);
+  const spaces = useAppStore((s) => s.spaces);
+  const viewAllSpaces = useAppStore((s) => s.viewAllSpaces);
+  const photosBySpace = useAppStore((s) => s.photosBySpace);
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useMemo(
+    () =>
+      viewAllSpaces
+        ? spaces.flatMap((sp) => photosBySpace[sp.id] ?? [])
+        : photosBySpace[activeSpace?.id ?? ''] ?? [],
+    [viewAllSpaces, spaces, photosBySpace, activeSpace?.id]
+  );
   const { colors, spaceTheme, fonts } = useAppTheme();
 
   const [selectedYear, setSelectedYear] = useState(initialYear);

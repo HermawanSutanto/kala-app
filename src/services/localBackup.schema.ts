@@ -68,9 +68,13 @@ export const localBackupSchema = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
-      type: z.enum(['couple', 'circle']),
-      memberCap: z.union([z.literal(2), z.literal(10)]),
+      type: z.enum(['personal', 'couple', 'circle']),
+      memberCap: z.union([z.literal(1), z.literal(2), z.literal(10)]),
       isShared: z.boolean(),
+      ownerUid: z.string().nullable().optional(),
+      inviteCode: z.string().nullable().optional(),
+      memberUids: z.array(z.string()).optional(),
+      lastSyncedAt: z.string().nullable().optional(),
       members: z.array(
         z.object({
           id: z.string(),
