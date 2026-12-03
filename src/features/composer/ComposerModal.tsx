@@ -11,12 +11,16 @@ import {
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { Camera, ImagePlus, MapPin } from 'lucide-react-native';
+import { Camera, ImagePlus, MapPin, Sparkles } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { IosSwitch } from '@/components/ui/IosSwitch';
+import {
+  detectFacesOnImage,
+  type FaceDetectionResult,
+} from '@/services/faceDetection.service';
 import { useAppStore } from '@/store/useAppStore';
 import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -26,7 +30,9 @@ import {
   SAMPLE_PHOTO_ASSETS,
   SPECIAL_STICKERS,
 } from '@/utils/constants';
-import { formatIndonesianDate } from '@/utils/date.utils';
+import { formatIndonesianDate, getTodayDateKey } from '@/utils/date.utils';
+import { extractExifCoordinates, extractExifDateKey } from '@/utils/exif.utils';
+import { getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
 import { createPapSchema } from '@/utils/validation.schemas';
 import type { PhotoLocation } from '@/types/domain.types';
 
@@ -75,6 +81,17 @@ function ComposerModalContent({
   const [sticker, setSticker] = useState<string>('✨');
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [previewFull, setPreviewFull] = useState(false);
+  const [analyzingFace, setAnalyzingFace] = useState(false);
+  const [faceMeta, setFaceMeta] = useState<FaceDetectionResult>({
+    faceCount: 0,
+    focalX: 0.5,
+    focalY: 0.5,
+    smileScore: 0,
+    hasSmile: false,
+  });
+  const [detectedDateKey, setDetectedDateKey] = useState<string | null>(null);
+  const [effectiveDateKey, setEffectiveDateKey] = useState<string | null>(composerDateKey);
   const visible = true;
 
   const targetSpace = spaces.find((s) => s.id === targetSpaceId) ?? spaces[0];
@@ -90,6 +107,56 @@ function ComposerModalContent({
   const activeSample =
     SAMPLE_PHOTO_ASSETS.find((s) => s.key === sampleKey) ?? SAMPLE_PHOTO_ASSETS[0]!;
 
+  const processPickedAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    setPickedUri(asset.uri);
+    setAnalyzingFace(true);
+
+    const exif = asset.exif as Record<string, unknown> | undefined;
+    if (exif && !composerDateKey) {
+      const exifDate = extractExifDateKey(exif);
+      if (exifDate && exifDate <= getTodayDateKey()) {
+        setDetectedDateKey(exifDate);
+      } else {
+        setDetectedDateKey(null);
+      }
+    } else {
+      setDetectedDateKey(null);
+    }
+
+    const exifCoords = exif ? extractExifCoordinates(exif) : null;
+    if (exifCoords) {
+      let placeLabel = 'Lokasi Foto EXIF';
+      let shortLabel = 'Lokasi Foto';
+      try {
+        const rev = await Location.reverseGeocodeAsync(exifCoords);
+        const first = rev[0];
+        if (first) {
+          const area = first.district || first.subregion || first.city || 'Lokasi Foto';
+          const city = first.city || first.region || '';
+          shortLabel = area;
+          placeLabel = city && city !== area ? `${area} · ${city}` : area;
+        }
+      } catch {
+        // Offline reverse geocode fallback
+      }
+      setSelectedLocation({
+        id: `exif-${Date.now()}`,
+        name: placeLabel,
+        shortName: shortLabel,
+        latitude: exifCoords.latitude,
+        longitude: exifCoords.longitude,
+      });
+      showToast(`Lokasi foto terdeteksi: ${shortLabel}`);
+    }
+
+    try {
+      const detected = await detectFacesOnImage(asset.uri);
+      setFaceMeta(detected);
+    } finally {
+      setAnalyzingFace(false);
+    }
+  };
+
   const handleOpenCamera = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
@@ -99,11 +166,11 @@ function ComposerModalContent({
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images'],
       quality: 0.9,
-      allowsEditing: true,
-      aspect: [3, 4],
+      allowsEditing: false,
+      exif: true,
     });
     if (!result.canceled && result.assets[0]) {
-      setPickedUri(result.assets[0].uri);
+      await processPickedAsset(result.assets[0]);
     }
   };
 
@@ -116,11 +183,11 @@ function ComposerModalContent({
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.9,
-      allowsEditing: true,
-      aspect: [3, 4],
+      allowsEditing: false,
+      exif: true,
     });
     if (!result.canceled && result.assets[0]) {
-      setPickedUri(result.assets[0].uri);
+      await processPickedAsset(result.assets[0]);
     }
   };
 
@@ -188,7 +255,11 @@ function ComposerModalContent({
         location: selectedLocation,
         special: parsed.data.special,
         sticker,
-        targetDateKey: composerDateKey,
+        targetDateKey: effectiveDateKey,
+        focalX: pickedUri ? faceMeta.focalX : 0.5,
+        focalY: pickedUri ? faceMeta.focalY : 0.5,
+        faceCount: pickedUri ? faceMeta.faceCount : 0,
+        smileScore: pickedUri ? faceMeta.smileScore : 0,
       });
     } finally {
       setSubmitting(false);
@@ -201,9 +272,9 @@ function ComposerModalContent({
       onClose={closeComposer}
       title="Kirim Daily PAP"
       subtitle={
-        composerDateKey
-          ? `Mengisi kenangan untuk ${formatIndonesianDate(composerDateKey)}`
-          : 'Simpan foto harian ke penyimpanan lokal perangkat'
+        effectiveDateKey
+          ? `Mengisi kenangan untuk ${formatIndonesianDate(effectiveDateKey)}`
+          : 'Foto disimpan utuh tanpa potong ke perangkat'
       }
     >
       {/* Anti-Salah Kirim Full-Color Space Banner */}
@@ -257,8 +328,31 @@ function ComposerModalContent({
         <Image
           source={pickedUri ? { uri: pickedUri } : activeSample.asset}
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
+          contentFit={previewFull ? 'contain' : 'cover'}
+          contentPosition={
+            pickedUri && !previewFull
+              ? getPhotoContentPosition(faceMeta.focalX, faceMeta.focalY)
+              : 'center'
+          }
         />
+        {analyzingFace || (pickedUri && faceMeta.faceCount > 0) ? (
+          <View style={styles.faceStatusBadge}>
+            <Sparkles size={11} color="#FFD166" />
+            <Text style={[styles.faceStatusText, { fontFamily: fonts.semiBold }]}>
+              {analyzingFace
+                ? 'Mendeteksi wajah...'
+                : `Fokus otomatis · ${getFaceSmartLabel(faceMeta.faceCount, faceMeta.smileScore) ?? 'Wajah'}`}
+            </Text>
+          </View>
+        ) : null}
+        <Pressable
+          onPress={() => setPreviewFull((v) => !v)}
+          style={styles.fitToggleBtn}
+        >
+          <Text style={[styles.faceStatusText, { fontFamily: fonts.bold }]}>
+            {previewFull ? 'Penuh' : 'Auto-Fokus'}
+          </Text>
+        </Pressable>
         <View style={styles.sizeBadge}>
           <Text style={[styles.sizeBadgeText, { fontFamily: fonts.semiBold }]}>
             {sizeText}
@@ -276,6 +370,30 @@ function ComposerModalContent({
         </View>
       </View>
 
+      {detectedDateKey && !composerDateKey ? (
+        <View style={styles.smartHintRow}>
+          <FilterChip
+            label={`Pakai tanggal foto (${formatIndonesianDate(detectedDateKey)})`}
+            active={effectiveDateKey === detectedDateKey}
+            compact
+            onPress={() =>
+              setEffectiveDateKey((prev) => (prev === detectedDateKey ? null : detectedDateKey))
+            }
+          />
+        </View>
+      ) : null}
+
+      {pickedUri && faceMeta.hasSmile && !special ? (
+        <View style={styles.smartHintRow}>
+          <FilterChip
+            label="Senyum terdeteksi ✨ Tandai Momen Spesial"
+            active={false}
+            compact
+            onPress={() => setSpecial(true)}
+          />
+        </View>
+      ) : null}
+
       {/* Quick Sample Strip for instant testing */}
       <ScrollView
         horizontal
@@ -290,6 +408,15 @@ function ComposerModalContent({
               onPress={() => {
                 setPickedUri(null);
                 setSampleKey(item.key);
+                setDetectedDateKey(null);
+                setEffectiveDateKey(composerDateKey);
+                setFaceMeta({
+                  faceCount: 0,
+                  focalX: 0.5,
+                  focalY: 0.5,
+                  smileScore: 0,
+                  hasSmile: false,
+                });
               }}
               style={[
                 styles.sampleThumb,
@@ -500,6 +627,39 @@ const styles = StyleSheet.create({
   sizeBadgeText: {
     color: '#FFFFFF',
     fontSize: 10.5,
+  },
+  faceStatusBadge: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 20, 24, 0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  faceStatusText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+  },
+  fitToggleBtn: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 20, 24, 0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  smartHintRow: {
+    flexDirection: 'row',
+    marginBottom: 8,
   },
   pickerActions: {
     position: 'absolute',

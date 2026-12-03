@@ -13,6 +13,7 @@ import Animated, {
 
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { getPhotoContentPosition } from '@/utils/face.utils';
 import type { CalendarFrameStyle, PapPhoto } from '@/types/domain.types';
 
 interface CalendarCellProps {
@@ -120,6 +121,7 @@ export const CalendarCell = memo(function CalendarCell({
               source={{ uri: resolvePhotoUri(cover.localPath) }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
+              contentPosition={getPhotoContentPosition(cover.focalX, cover.focalY)}
               cachePolicy="memory-disk"
               transition={180}
             />

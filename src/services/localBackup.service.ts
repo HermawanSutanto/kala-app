@@ -15,6 +15,10 @@ import {
   ensurePhotoDir,
   resolvePhotoUri,
 } from '@/services/fileStorage.service';
+import {
+  scheduleDailyStreakReminder,
+  scheduleDateReminderH1,
+} from '@/services/localNotification.service';
 import { getTodayDateKey } from '@/utils/date.utils';
 import type { ImportantDate, PapPhoto, Space } from '@/types/domain.types';
 
@@ -52,6 +56,7 @@ export async function exportLocalBackupFile(): Promise<{ ok: boolean; reason?: s
       localUserName: spaceRepository.getLocalUserName(),
       darkMode: spaceRepository.getPreference('darkMode') === 'true',
       activeSpaceId: spaceRepository.getPreference('activeSpaceId') ?? spaces[0]?.id ?? '',
+      streakReminderEnabled: spaceRepository.getPreference('streakReminderEnabled') === 'true',
     },
     spaces,
     photos,
@@ -132,6 +137,10 @@ export async function importLocalBackupFile(): Promise<{
     void _ignore;
     photoRepository.insertPhoto({
       ...rest,
+      focalX: rest.focalX ?? 0.5,
+      focalY: rest.focalY ?? 0.5,
+      faceCount: rest.faceCount ?? 0,
+      smileScore: rest.smileScore ?? 0,
       localPath: relativePath,
       remoteUrl: null,
       sticker: rest.sticker ?? null,
@@ -139,16 +148,36 @@ export async function importLocalBackupFile(): Promise<{
     });
   }
 
+  const spaceNameMap = new Map(data.spaces.map((sp) => [sp.id, sp.name]));
   for (const d of data.dates) {
+    let restoredNotifId: string | null = null;
+    if (d.reminderEnabled) {
+      restoredNotifId = await scheduleDateReminderH1({
+        dateId: d.id,
+        title: d.title,
+        dateIso: d.dateIso,
+        spaceName: spaceNameMap.get(d.spaceId) ?? 'Kala',
+      });
+    }
     dateRepository.insertRawDate({
       ...d,
-      notificationId: null,
+      notificationId: restoredNotifId,
     });
   }
 
   spaceRepository.setLocalUserName(data.preferences.localUserName);
   spaceRepository.setPreference('darkMode', data.preferences.darkMode ? 'true' : 'false');
   spaceRepository.setPreference('activeSpaceId', data.preferences.activeSpaceId);
+  spaceRepository.setPreference('onboardingCompleted', 'true');
+
+  if (data.preferences.streakReminderEnabled) {
+    const streakNotifId = await scheduleDailyStreakReminder(20, 0);
+    spaceRepository.setPreference('streakReminderEnabled', streakNotifId ? 'true' : 'false');
+    spaceRepository.setPreference('streakReminderNotificationId', streakNotifId ?? '');
+  } else {
+    spaceRepository.setPreference('streakReminderEnabled', 'false');
+    spaceRepository.setPreference('streakReminderNotificationId', '');
+  }
 
   return {
     ok: true,

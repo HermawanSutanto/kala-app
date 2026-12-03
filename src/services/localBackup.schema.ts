@@ -43,6 +43,10 @@ const backupPhotoSchema = z.object({
     })
   ),
   syncStatus: z.enum(['local_only', 'pending_sync', 'synced', 'failed']),
+  focalX: z.number().min(0).max(1).optional(),
+  focalY: z.number().min(0).max(1).optional(),
+  faceCount: z.number().int().min(0).optional(),
+  smileScore: z.number().min(0).max(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   deletedAt: z.string().nullable().optional(),
@@ -56,6 +60,7 @@ export const localBackupSchema = z.object({
     localUserName: z.string(),
     darkMode: z.boolean(),
     activeSpaceId: z.string(),
+    streakReminderEnabled: z.boolean().optional(),
   }),
   spaces: z.array(
     z.object({

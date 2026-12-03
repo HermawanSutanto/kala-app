@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar, Camera, LayoutGrid, Sparkles, Users } from 'lucide-react-native';
@@ -35,46 +40,45 @@ interface FloatingGlassTabBarProps {
 
 export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const activeTab = useAppStore((s) => s.activeTab);
   const tabMinimized = useAppStore((s) => s.tabMinimized);
   const setTabMinimized = useAppStore((s) => s.setTabMinimized);
   const openComposer = useAppStore((s) => s.openComposer);
   const { colors, spaceTheme, darkMode, fonts } = useAppTheme();
 
-  const [expandedInnerWidth, setExpandedInnerWidth] = useState(252);
+  const dockWidth = Math.max(240, windowWidth - 36);
+  const expandedCapsuleWidth = Math.max(170, dockWidth - 60 - 10);
+  const innerWidth = Math.max(160, expandedCapsuleWidth - 10);
+  const tabSlotWidth = innerWidth / TAB_ITEMS.length;
+
   const activeIndex = Math.max(
     0,
     TAB_ITEMS.findIndex((t) => t.key === activeTab)
   );
 
-  const lensTranslate = useSharedValue(0);
-  const capsuleProgress = useSharedValue(tabMinimized ? 1 : 0);
-
-  const tabSlotWidth = Math.max(40, expandedInnerWidth / TAB_ITEMS.length);
+  const lensTranslate = useSharedValue(activeIndex * tabSlotWidth);
+  const prevMinimizedRef = useRef(tabMinimized);
 
   useEffect(() => {
-    lensTranslate.value = withSpring(activeIndex * tabSlotWidth, {
-      damping: 20,
-      stiffness: 220,
-      mass: 0.7,
-    });
-  }, [activeIndex, tabSlotWidth, lensTranslate]);
-
-  useEffect(() => {
-    capsuleProgress.value = withTiming(tabMinimized ? 1 : 0, { duration: 240 });
-  }, [tabMinimized, capsuleProgress]);
+    const targetX = activeIndex * tabSlotWidth;
+    if (prevMinimizedRef.current && !tabMinimized) {
+      lensTranslate.set(targetX);
+    } else if (!tabMinimized) {
+      lensTranslate.set(
+        withSpring(targetX, {
+          damping: 20,
+          stiffness: 220,
+          mass: 0.7,
+        })
+      );
+    }
+    prevMinimizedRef.current = tabMinimized;
+  }, [activeIndex, tabSlotWidth, tabMinimized, lensTranslate]);
 
   const lensStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: lensTranslate.value }],
-    opacity: capsuleProgress.value > 0.4 ? 0 : 1,
   }));
-
-  const handleCapsuleInnerLayout = (e: LayoutChangeEvent) => {
-    const w = e.nativeEvent.layout.width;
-    if (!tabMinimized && w > 140 && Math.abs(w - expandedInnerWidth) > 2) {
-      setExpandedInnerWidth(w);
-    }
-  };
 
   const renderIcon = (key: AppTabKey, color: string) => {
     switch (key) {
@@ -90,6 +94,7 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
   };
 
   const bottomOffset = Math.max(insets.bottom, 12) + 9;
+  const activeItem = TAB_ITEMS[activeIndex] ?? TAB_ITEMS[0]!;
 
   return (
     <View style={styles.root} pointerEvents="box-none">
@@ -105,17 +110,38 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
         style={[styles.dockRow, { bottom: bottomOffset }]}
         pointerEvents="box-none"
       >
-        <GlassSurface
-          variant="pill"
-          enableBlur
-          tintColor={colors.tabCapsuleBg}
-          style={[
-            styles.capsule,
-            tabMinimized ? styles.capsuleMinimized : styles.capsuleExpanded,
-          ]}
-        >
-          <View style={styles.capsuleInner} onLayout={handleCapsuleInnerLayout}>
-            {!tabMinimized ? (
+        {tabMinimized ? (
+          <GlassSurface
+            key="tab-capsule-min"
+            variant="pill"
+            enableBlur
+            tintColor={colors.tabCapsuleBg}
+            style={[styles.capsule, styles.capsuleMinimized]}
+          >
+            <Pressable
+              onPress={() => {
+                triggerHaptic('selection');
+                setTabMinimized(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Buka menu ${activeItem.label}`}
+              style={({ pressed }) => [
+                styles.minimizedBtn,
+                { transform: [{ scale: pressed ? 0.94 : 1 }] },
+              ]}
+            >
+              {renderIcon(activeItem.key, spaceTheme.accent)}
+            </Pressable>
+          </GlassSurface>
+        ) : (
+          <GlassSurface
+            key="tab-capsule-exp"
+            variant="pill"
+            enableBlur
+            tintColor={colors.tabCapsuleBg}
+            style={[styles.capsule, { width: expandedCapsuleWidth }]}
+          >
+            <View style={[styles.capsuleInner, { width: innerWidth }]}>
               <Animated.View
                 style={[
                   styles.lens,
@@ -127,38 +153,30 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
                 ]}
                 pointerEvents="none"
               />
-            ) : null}
 
-            {TAB_ITEMS.map((item) => {
-              const isActive = item.key === activeTab;
-              if (tabMinimized && !isActive) return null;
-
-              const color = isActive ? spaceTheme.accent : colors.ink;
-              return (
-                <Pressable
-                  key={item.key}
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    if (tabMinimized) {
-                      setTabMinimized(false);
-                      return;
-                    }
-                    onNavigateRoute(item.routeName, item.key);
-                  }}
-                  accessibilityRole="tab"
-                  accessibilityLabel={item.label}
-                  accessibilityState={{ selected: isActive }}
-                  style={({ pressed }) => [
-                    styles.tabButton,
-                    tabMinimized && styles.tabButtonMinimized,
-                    {
-                      opacity: isActive ? 1 : 0.72,
-                      transform: [{ scale: pressed ? 0.94 : 1 }],
-                    },
-                  ]}
-                >
-                  {renderIcon(item.key, color)}
-                  {!tabMinimized ? (
+              {TAB_ITEMS.map((item) => {
+                const isActive = item.key === activeTab;
+                const color = isActive ? spaceTheme.accent : colors.ink;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      onNavigateRoute(item.routeName, item.key);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityLabel={item.label}
+                    accessibilityState={{ selected: isActive }}
+                    style={({ pressed }) => [
+                      styles.tabButton,
+                      {
+                        width: tabSlotWidth,
+                        opacity: isActive ? 1 : 0.72,
+                        transform: [{ scale: pressed ? 0.94 : 1 }],
+                      },
+                    ]}
+                  >
+                    {renderIcon(item.key, color)}
                     <Text
                       numberOfLines={1}
                       style={[
@@ -168,12 +186,12 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
                     >
                       {item.label}
                     </Text>
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </View>
-        </GlassSurface>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GlassSurface>
+        )}
 
         {/* Detached Circular Trailing PAP Orb */}
         <Pressable
@@ -228,23 +246,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
   },
   capsule: {
     height: 60,
     padding: 4,
   },
-  capsuleExpanded: {
-    flex: 1,
-  },
   capsuleMinimized: {
     width: 60,
   },
   capsuleInner: {
-    flex: 1,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
     position: 'relative',
+  },
+  minimizedBtn: {
+    width: 50,
+    height: 50,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   lens: {
     position: 'absolute',
@@ -259,16 +280,11 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
   },
   tabButton: {
-    flex: 1,
     height: 50,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-  },
-  tabButtonMinimized: {
-    width: 50,
-    flex: 0,
   },
   tabLabel: {
     fontSize: 10.5,

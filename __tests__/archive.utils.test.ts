@@ -11,8 +11,8 @@ function makePhoto(overrides: Partial<PapPhoto>): PapPhoto {
     capturedAt: overrides.capturedAt ?? '2026-11-10T10:00:00.000Z',
     timeLabel: '10:00',
     localPath: 'photos/s1/p1.webp',
-    caption: 'Test',
-    location: null,
+    caption: overrides.caption ?? 'Test',
+    location: overrides.location ?? null,
     special: overrides.special ?? false,
     sticker: null,
     qualityMode: 'webp_saver',
@@ -20,7 +20,11 @@ function makePhoto(overrides: Partial<PapPhoto>): PapPhoto {
     sizeLabel: '1 KB · WebP',
     reactions: { '❤️': 0, '😂': 0, '🔥': 0, '🥹': 0 },
     myReacts: [],
-    comments: [],
+    comments: overrides.comments ?? [],
+    focalX: overrides.focalX ?? 0.5,
+    focalY: overrides.focalY ?? 0.5,
+    faceCount: overrides.faceCount ?? 0,
+    smileScore: overrides.smileScore ?? 0,
     syncStatus: 'local_only',
     createdAt: '2026-11-10T10:00:00.000Z',
     updatedAt: '2026-11-10T10:00:00.000Z',
@@ -30,9 +34,51 @@ function makePhoto(overrides: Partial<PapPhoto>): PapPhoto {
 
 describe('archive.utils', () => {
   const sample: PapPhoto[] = [
-    makePhoto({ id: 'a', dateKey: '2026-10-20', senderName: 'Nadia', special: true }),
-    makePhoto({ id: 'b', dateKey: '2026-11-05', senderName: 'Kamu', special: false }),
-    makePhoto({ id: 'c', dateKey: '2026-11-18', senderName: 'Bima', special: true }),
+    makePhoto({
+      id: 'a',
+      dateKey: '2026-10-20',
+      senderName: 'Nadia',
+      special: true,
+      caption: 'Kopi pagi di Kemang',
+      faceCount: 2,
+      smileScore: 0.88,
+    }),
+    makePhoto({
+      id: 'b',
+      dateKey: '2026-11-05',
+      senderName: 'Kamu',
+      special: false,
+      caption: 'Jalan sore',
+      faceCount: 1,
+      smileScore: 0.25,
+      comments: [
+        {
+          id: 'cm1',
+          photoId: 'b',
+          authorId: 'u2',
+          authorName: 'Nadia',
+          text: 'Seru banget senjanya',
+          createdAt: '2026-11-05T18:00:00.000Z',
+          syncStatus: 'local_only',
+        },
+      ],
+    }),
+    makePhoto({
+      id: 'c',
+      dateKey: '2026-11-18',
+      senderName: 'Bima',
+      special: true,
+      caption: 'Makan malam',
+      location: {
+        id: 'loc-1',
+        name: 'Blok M Jakarta',
+        shortName: 'Blok M',
+        latitude: -6.244,
+        longitude: 106.798,
+      },
+      faceCount: 0,
+      smileScore: 0,
+    }),
   ];
 
   test('filters by month and specialOnly and sorts newest first', () => {
@@ -70,5 +116,58 @@ describe('archive.utils', () => {
     });
     expect(coupleIgnored.map((p) => p.id)).toEqual(['c', 'b', 'a']);
   });
-});
 
+  test('filters by searchQuery across caption, location, and comments', () => {
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        searchQuery: 'blok m',
+      }).map((p) => p.id)
+    ).toEqual(['c']);
+
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        searchQuery: 'senjanya',
+      }).map((p) => p.id)
+    ).toEqual(['b']);
+  });
+
+  test('filters by smart face filters (with_faces, couple_group, smiles)', () => {
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        faceFilter: 'with_faces',
+      }).map((p) => p.id)
+    ).toEqual(['b', 'a']);
+
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        faceFilter: 'couple_group',
+      }).map((p) => p.id)
+    ).toEqual(['a']);
+
+    expect(
+      filterArchivePhotos(sample, {
+        spaceType: 'couple',
+        monthFilter: 'all',
+        specialOnly: false,
+        senderFilter: 'all',
+        faceFilter: 'smiles',
+      }).map((p) => p.id)
+    ).toEqual(['a']);
+  });
+});

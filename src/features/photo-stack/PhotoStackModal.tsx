@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -18,12 +19,17 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { MapPin, Pencil, Trash2, X } from 'lucide-react-native';
+import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
+import { MapPin, Pencil, Share2, Trash2, X } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
+import {
+  savePhotoCardToGallery,
+  sharePhotoCardImage,
+} from '@/services/recapExport.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import {
@@ -34,6 +40,7 @@ import {
   SPECIAL_STICKERS,
 } from '@/utils/constants';
 import { formatIndonesianDate } from '@/utils/date.utils';
+import { getFaceSmartLabel, getPhotoContentPosition } from '@/utils/face.utils';
 import { triggerHaptic } from '@/utils/haptics.utils';
 import { createCommentSchema } from '@/utils/validation.schemas';
 import type { PhotoLocation } from '@/types/domain.types';
@@ -89,6 +96,10 @@ function PhotoStackModalContent({
   const [editCaption, setEditCaption] = useState('');
   const [editLocation, setEditLocation] = useState<PhotoLocation | null>(null);
   const [editSticker, setEditSticker] = useState<string | null>(null);
+  const [fitFull, setFitFull] = useState(true);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState<'share' | 'save' | null>(null);
+  const cardShotRef = useRef<ViewShotRef>(null);
 
   const translateX = useSharedValue(0);
 
@@ -176,6 +187,47 @@ function PhotoStackModalContent({
     ]);
   };
 
+  const handleSharePolaroid = async () => {
+    setShareBusy('share');
+    try {
+      const res = await sharePhotoCardImage({
+        photo,
+        space: activeSpace,
+        viewRef: cardShotRef,
+      });
+      if (!res.ok) {
+        showToast(res.reason ?? 'Gagal membagikan kartu foto');
+      }
+    } catch {
+      showToast('Gagal membagikan kartu foto');
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
+  const handleSavePolaroid = async () => {
+    setShareBusy('save');
+    try {
+      const res = await savePhotoCardToGallery({
+        photo,
+        space: activeSpace,
+        viewRef: cardShotRef,
+      });
+      if (res.ok) {
+        showToast('Kartu Polaroid disimpan ke Galeri (Pictures/Kala)');
+        setShareCardOpen(false);
+      } else {
+        showToast(res.reason ?? 'Gagal menyimpan kartu foto');
+      }
+    } catch {
+      showToast('Gagal menyimpan kartu foto ke Galeri');
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
+  const faceLabel = getFaceSmartLabel(photo.faceCount ?? 0, photo.smileScore ?? 0);
+
   return (
     <GlassModalSheet
       visible={Boolean(target)}
@@ -196,7 +248,32 @@ function PhotoStackModalContent({
             }}
           />
           <Pressable
-            onPress={() => (editingPap ? setEditingPap(false) : startEditingPap())}
+            onPress={() => {
+              setShareCardOpen((v) => !v);
+              setEditingPap(false);
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Bagikan atau simpan kartu foto"
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: shareCardOpen ? spaceTheme.tint : colors.glassSurface,
+                borderColor: shareCardOpen ? spaceTheme.accent : colors.glassBorder,
+              },
+            ]}
+          >
+            <Share2 size={14} color={shareCardOpen ? spaceTheme.accent : colors.secondary} />
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              if (editingPap) {
+                setEditingPap(false);
+              } else {
+                setShareCardOpen(false);
+                startEditingPap();
+              }
+            }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="Edit detail PAP"
@@ -225,6 +302,71 @@ function PhotoStackModalContent({
         </View>
       }
     >
+      {shareCardOpen ? (
+        <GlassSurface variant="card" style={styles.editPanel}>
+          <Text style={[styles.editLabel, { color: colors.secondary, fontFamily: fonts.bold }]}>
+            Kartu Kenangan Polaroid
+          </Text>
+          <ViewShot ref={cardShotRef} options={{ format: 'png', quality: 1 }}>
+            <View collapsable={false} style={styles.polaroidFrame}>
+              <View style={styles.polaroidImageBox}>
+                <Image
+                  source={{ uri: resolvePhotoUri(photo.localPath) }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
+                />
+              </View>
+              <View style={styles.polaroidMetaRow}>
+                <Text style={[styles.polaroidDate, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
+                  {formatIndonesianDate(photo.dateKey)}
+                </Text>
+                <Text style={[styles.polaroidSpace, { color: '#6E6E73', fontFamily: fonts.semiBold }]}>
+                  {activeSpace.name}
+                </Text>
+              </View>
+              <Text
+                numberOfLines={2}
+                style={[styles.polaroidCaption, { color: '#1C1C1E', fontFamily: fonts.semiBold }]}
+              >
+                {photo.caption}
+              </Text>
+            </View>
+          </ViewShot>
+          <View style={styles.editActions}>
+            <Pressable
+              onPress={() => void handleSharePolaroid()}
+              disabled={shareBusy !== null}
+              style={[
+                styles.editCancelBtn,
+                { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+              ]}
+            >
+              {shareBusy === 'share' ? (
+                <ActivityIndicator size="small" color={colors.ink} />
+              ) : (
+                <Text style={[styles.editCancelText, { color: colors.ink, fontFamily: fonts.bold }]}>
+                  Bagikan
+                </Text>
+              )}
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSavePolaroid()}
+              disabled={shareBusy !== null}
+              style={[styles.editSaveBtn, { backgroundColor: spaceTheme.accent }]}
+            >
+              {shareBusy === 'save' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={[styles.editSaveText, { fontFamily: fonts.bold }]}>
+                  Simpan Galeri
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        </GlassSurface>
+      ) : null}
+
       {/* Inline Edit PAP Panel */}
       {editingPap ? (
         <GlassSurface variant="card" style={styles.editPanel}>
@@ -342,7 +484,10 @@ function PhotoStackModalContent({
             <Image
               source={{ uri: resolvePhotoUri(photo.localPath) }}
               style={StyleSheet.absoluteFill}
-              contentFit="cover"
+              contentFit={fitFull ? 'contain' : 'cover'}
+              contentPosition={
+                fitFull ? 'center' : getPhotoContentPosition(photo.focalX, photo.focalY)
+              }
               cachePolicy="memory-disk"
             />
             <View style={styles.topMetaRow}>
@@ -351,16 +496,31 @@ function PhotoStackModalContent({
                   {photo.senderName} · {photo.timeLabel}
                 </Text>
               </View>
-              <View style={styles.metaBadge}>
-                <Text style={[styles.metaBadgeText, { fontFamily: fonts.semiBold }]}>
-                  {photo.sizeLabel}
-                </Text>
+              <View style={styles.topRightBadges}>
+                <Pressable
+                  onPress={() => setFitFull((v) => !v)}
+                  style={styles.metaBadge}
+                >
+                  <Text style={[styles.metaBadgeText, { fontFamily: fonts.bold }]}>
+                    {fitFull ? 'Penuh' : 'Auto-Fokus'}
+                  </Text>
+                </Pressable>
+                <View style={styles.metaBadge}>
+                  <Text style={[styles.metaBadgeText, { fontFamily: fonts.semiBold }]}>
+                    {photo.sizeLabel}
+                  </Text>
+                </View>
               </View>
             </View>
             <LinearGradient
               colors={['transparent', 'rgba(0,0,0,0.82)']}
               style={styles.captionBar}
             >
+              {faceLabel ? (
+                <Text style={[styles.faceMetaText, { fontFamily: fonts.bold }]}>
+                  {faceLabel}
+                </Text>
+              ) : null}
               <Text style={[styles.captionText, { fontFamily: fonts.semiBold }]}>
                 {photo.caption}
               </Text>
@@ -604,7 +764,48 @@ const styles = StyleSheet.create({
   topMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     padding: 11,
+    gap: 6,
+  },
+  topRightBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  faceMetaText: {
+    color: '#FFD166',
+    fontSize: 11,
+    marginBottom: 2,
+  },
+  polaroidFrame: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 10,
+    marginBottom: 10,
+  },
+  polaroidImageBox: {
+    height: 190,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#141416',
+    marginBottom: 8,
+  },
+  polaroidMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 3,
+  },
+  polaroidDate: {
+    fontSize: 11,
+  },
+  polaroidSpace: {
+    fontSize: 10.5,
+  },
+  polaroidCaption: {
+    fontSize: 12.5,
+    lineHeight: 17,
   },
   metaBadge: {
     paddingHorizontal: 10,

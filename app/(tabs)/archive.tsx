@@ -1,10 +1,10 @@
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronRight, LayoutGrid, MapPin } from 'lucide-react-native';
+import { ChevronRight, LayoutGrid, MapPin, Search, X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
@@ -17,6 +17,7 @@ import { useAppTheme } from '@/theme/useAppTheme';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import { filterArchivePhotos } from '@/utils/archive.utils';
 import { formatDayMonthShort, formatMonthYearShort } from '@/utils/date.utils';
+import { getPhotoContentPosition } from '@/utils/face.utils';
 import type { PapPhoto } from '@/types/domain.types';
 
 export default function ArchiveScreen() {
@@ -32,11 +33,15 @@ export default function ArchiveScreen() {
   const archiveMonthFilter = useAppStore((s) => s.archiveMonthFilter);
   const archiveSpecialOnly = useAppStore((s) => s.archiveSpecialOnly);
   const archiveSenderFilter = useAppStore((s) => s.archiveSenderFilter);
+  const archiveSearchQuery = useAppStore((s) => s.archiveSearchQuery);
+  const archiveFaceFilter = useAppStore((s) => s.archiveFaceFilter);
 
   const setArchiveView = useAppStore((s) => s.setArchiveView);
   const setArchiveMonthFilter = useAppStore((s) => s.setArchiveMonthFilter);
   const toggleArchiveSpecialOnly = useAppStore((s) => s.toggleArchiveSpecialOnly);
   const setArchiveSenderFilter = useAppStore((s) => s.setArchiveSenderFilter);
+  const setArchiveSearchQuery = useAppStore((s) => s.setArchiveSearchQuery);
+  const setArchiveFaceFilter = useAppStore((s) => s.setArchiveFaceFilter);
   const resetArchiveFilters = useAppStore((s) => s.resetArchiveFilters);
   const setRecapOpen = useAppStore((s) => s.setRecapOpen);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
@@ -68,8 +73,18 @@ export default function ArchiveScreen() {
       monthFilter: archiveMonthFilter,
       specialOnly: archiveSpecialOnly,
       senderFilter: archiveSenderFilter,
+      searchQuery: archiveSearchQuery,
+      faceFilter: archiveFaceFilter,
     });
-  }, [photos, archiveMonthFilter, archiveSpecialOnly, archiveSenderFilter, activeSpace?.type]);
+  }, [
+    photos,
+    archiveMonthFilter,
+    archiveSpecialOnly,
+    archiveSenderFilter,
+    archiveSearchQuery,
+    archiveFaceFilter,
+    activeSpace?.type,
+  ]);
 
   const photosWithLocation = useMemo(
     () => filteredPhotos.filter((p) => p.location !== null),
@@ -141,6 +156,25 @@ export default function ArchiveScreen() {
         </Pressable>
       ) : null}
 
+      <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.glassBorder }]}>
+        <Search size={14} color={colors.tertiary} />
+        <TextInput
+          value={archiveSearchQuery}
+          onChangeText={setArchiveSearchQuery}
+          placeholder="Cari caption, lokasi, atau komentar..."
+          placeholderTextColor={colors.tertiary}
+          style={[styles.searchInput, { color: colors.ink, fontFamily: fonts.medium }]}
+        />
+        {archiveSearchQuery.length > 0 ? (
+          <Pressable
+            onPress={() => setArchiveSearchQuery('')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <X size={14} color={colors.secondary} />
+          </Pressable>
+        ) : null}
+      </View>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -163,6 +197,27 @@ export default function ArchiveScreen() {
           label="Momen Spesial"
           active={archiveSpecialOnly}
           onPress={toggleArchiveSpecialOnly}
+        />
+        <FilterChip
+          label="Ada Wajah"
+          active={archiveFaceFilter === 'with_faces'}
+          onPress={() =>
+            setArchiveFaceFilter(archiveFaceFilter === 'with_faces' ? 'all' : 'with_faces')
+          }
+        />
+        <FilterChip
+          label="Berdua / Grup"
+          active={archiveFaceFilter === 'couple_group'}
+          onPress={() =>
+            setArchiveFaceFilter(archiveFaceFilter === 'couple_group' ? 'all' : 'couple_group')
+          }
+        />
+        <FilterChip
+          label="Senyum"
+          active={archiveFaceFilter === 'smiles'}
+          onPress={() =>
+            setArchiveFaceFilter(archiveFaceFilter === 'smiles' ? 'all' : 'smiles')
+          }
         />
       </ScrollView>
 
@@ -254,8 +309,16 @@ export default function ArchiveScreen() {
                   source={{ uri: resolvePhotoUri(item.localPath) }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
+                  contentPosition={getPhotoContentPosition(item.focalX, item.focalY)}
                   cachePolicy="memory-disk"
                 />
+                {(item.faceCount ?? 0) > 0 && !item.special ? (
+                  <View style={styles.faceMiniBadge}>
+                    <Text style={styles.faceMiniText}>
+                      {item.smileScore >= 0.65 ? '😊' : item.faceCount >= 2 ? '👥' : '🙂'}
+                    </Text>
+                  </View>
+                ) : null}
                 {item.special ? (
                   <View
                     style={[
@@ -353,6 +416,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingBottom: 10,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  faceMiniBadge: {
+    position: 'absolute',
+    top: 5,
+    left: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 20, 24, 0.56)',
+  },
+  faceMiniText: {
+    fontSize: 10,
   },
   tileWrap: {
     flex: 1,

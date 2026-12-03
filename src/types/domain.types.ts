@@ -6,6 +6,7 @@ export type DateCategory = 'Trip' | 'Anniversary' | 'Ulang Tahun' | 'Inside Joke
 export type SyncStatus = 'local_only' | 'pending_sync' | 'synced' | 'failed';
 export type AppTabKey = 'calendar' | 'archive' | 'dates' | 'space';
 export type ArchiveViewMode = 'grid' | 'map';
+export type ArchiveFaceFilter = 'all' | 'with_faces' | 'couple_group' | 'smiles';
 
 export interface SpaceMember {
   id: string;
@@ -53,6 +54,10 @@ export interface PapPhoto {
   reactions: Record<ReactionEmoji, number>;
   myReacts: ReactionEmoji[];
   comments: PhotoComment[];
+  focalX: number; // 0..1 normalized horizontal focal center (default 0.5)
+  focalY: number; // 0..1 normalized vertical focal center (default 0.5)
+  faceCount: number;
+  smileScore: number;
   syncStatus: SyncStatus;
   createdAt: string;
   updatedAt: string;
@@ -106,6 +111,8 @@ export interface WidgetSnapshot {
   accentColor: string;
   streakDays: number;
   latestPhotoUri: string | null;
+  latestFocalX: number;
+  latestFocalY: number;
   latestCaption: string;
   latestSender: string;
   nextDateTitle: string | null;

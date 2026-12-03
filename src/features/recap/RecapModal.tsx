@@ -8,11 +8,13 @@ import { resolvePhotoUri } from '@/services/fileStorage.service';
 import {
   exportMonthlyCalendarPdf,
   saveCollagePosterToGallery,
+  shareCollagePoster,
 } from '@/services/recapExport.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
 import { formatMonthYearLabel, getMonthPrefix } from '@/utils/date.utils';
+import { getPhotoContentPosition, scorePhotoForRecap } from '@/utils/face.utils';
 
 export function RecapModal() {
   const visible = useAppStore((s) => s.recapOpen);
@@ -24,31 +26,62 @@ export function RecapModal() {
   );
   const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
   const showToast = useAppStore((s) => s.showToast);
-  const { colors, spaceTheme, fonts } = useAppTheme();
+  const { colors, spaceTheme, darkMode, fonts } = useAppTheme();
 
   const posterRef = useRef<ViewShotRef>(null);
-  const [busy, setBusy] = useState<'poster' | 'pdf' | null>(null);
+  const [busy, setBusy] = useState<'poster' | 'share' | 'pdf' | null>(null);
 
   if (!activeSpace) return null;
 
   const prefix = getMonthPrefix(calYear, calMonth);
   const monthPhotos = photos.filter((p) => p.dateKey.startsWith(prefix));
-  const displayPhotos = monthPhotos.length > 0 ? monthPhotos : photos;
+  const basePhotos = monthPhotos.length > 0 ? monthPhotos : photos;
+  const displayPhotos = [...basePhotos].sort(
+    (a, b) => scorePhotoForRecap(b) - scorePhotoForRecap(a)
+  );
   const slots = Array.from({ length: 6 }, (_, idx) => displayPhotos[idx] ?? null);
   const monthLabel = formatMonthYearLabel(calYear, calMonth);
 
   const handleSavePoster = async () => {
     setBusy('poster');
     try {
-      const res = await saveCollagePosterToGallery(posterRef);
+      const res = await saveCollagePosterToGallery({
+        space: activeSpace,
+        year: calYear,
+        month: calMonth,
+        photos,
+        darkMode,
+        viewRef: posterRef,
+      });
       if (res.ok) {
         setVisible(false);
-        showToast('Poster kolase disimpan ke Galeri Android');
+        showToast('Poster kolase disimpan ke Galeri (Pictures/Kala)');
       } else {
         showToast(res.reason ?? 'Gagal menyimpan poster');
       }
     } catch {
       showToast('Gagal menyimpan poster ke Galeri');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSharePoster = async () => {
+    setBusy('share');
+    try {
+      const res = await shareCollagePoster({
+        space: activeSpace,
+        year: calYear,
+        month: calMonth,
+        photos,
+        darkMode,
+        viewRef: posterRef,
+      });
+      if (!res.ok) {
+        showToast(res.reason ?? 'Gagal membagikan poster');
+      }
+    } catch {
+      showToast('Gagal membagikan poster kolase');
     } finally {
       setBusy(null);
     }
@@ -81,6 +114,7 @@ export function RecapModal() {
     >
       <ViewShot ref={posterRef} options={{ format: 'png', quality: 1 }}>
         <View
+          collapsable={false}
           style={[
             styles.posterFrame,
             { backgroundColor: colors.inputBg, borderColor: colors.glassBorder },
@@ -105,6 +139,9 @@ export function RecapModal() {
                   }
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
+                  contentPosition={
+                    item ? getPhotoContentPosition(item.focalX, item.focalY) : 'center'
+                  }
                 />
               </View>
             ))}
@@ -123,6 +160,23 @@ export function RecapModal() {
           ) : (
             <Text style={[styles.primaryBtnText, { fontFamily: fonts.bold }]}>
               Simpan Poster
+            </Text>
+          )}
+        </Pressable>
+
+        <Pressable
+          onPress={handleSharePoster}
+          disabled={busy !== null}
+          style={[
+            styles.secondaryBtn,
+            { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+          ]}
+        >
+          {busy === 'share' ? (
+            <ActivityIndicator color={colors.ink} size="small" />
+          ) : (
+            <Text style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.bold }]}>
+              Bagikan
             </Text>
           )}
         </Pressable>
@@ -186,14 +240,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   primaryBtn: {
-    flex: 1,
+    flex: 1.25,
     borderRadius: 999,
     paddingVertical: 13,
     alignItems: 'center',
   },
   primaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 13.5,
+    fontSize: 13,
   },
   secondaryBtn: {
     flex: 1,
@@ -203,6 +257,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   secondaryBtnText: {
-    fontSize: 13.5,
+    fontSize: 13,
   },
 });

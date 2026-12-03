@@ -7,6 +7,7 @@ import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { getPhotoContentPosition } from '@/utils/face.utils';
 
 export function OnThisDayModal() {
   const visible = useAppStore((s) => s.onThisDayOpen);
@@ -36,6 +37,7 @@ export function OnThisDayModal() {
           source={{ uri: resolvePhotoUri(memory.localPath) }}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
+          contentPosition={getPhotoContentPosition(targetPhoto?.focalX, targetPhoto?.focalY)}
           cachePolicy="memory-disk"
         />
         <LinearGradient

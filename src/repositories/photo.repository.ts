@@ -30,6 +30,10 @@ interface PhotoRow {
   size_label: string;
   reactions_json: string;
   my_reacts_json: string;
+  focal_x: number | null;
+  focal_y: number | null;
+  face_count: number | null;
+  smile_score: number | null;
   sync_status: string;
   created_at: string;
   updated_at: string;
@@ -115,6 +119,10 @@ export const photoRepository = {
       }),
       myReacts: parseJsonSafe<ReactionEmoji[]>(row.my_reacts_json, []),
       comments: commentsByPhoto.get(row.id) ?? [],
+      focalX: typeof row.focal_x === 'number' ? row.focal_x : 0.5,
+      focalY: typeof row.focal_y === 'number' ? row.focal_y : 0.5,
+      faceCount: typeof row.face_count === 'number' ? row.face_count : 0,
+      smileScore: typeof row.smile_score === 'number' ? row.smile_score : 0,
       syncStatus: row.sync_status as SyncStatus,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -129,8 +137,9 @@ export const photoRepository = {
         id, space_id, date_key, sender_id, sender_name, captured_at, time_label,
         local_path, remote_url, caption, location_json, special, sticker,
         quality_mode, size_bytes, size_label, reactions_json, my_reacts_json,
+        focal_x, focal_y, face_count, smile_score,
         sync_status, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         photo.id,
         photo.spaceId,
@@ -150,6 +159,10 @@ export const photoRepository = {
         photo.sizeLabel,
         JSON.stringify(photo.reactions),
         JSON.stringify(photo.myReacts),
+        photo.focalX,
+        photo.focalY,
+        photo.faceCount,
+        photo.smileScore,
         photo.syncStatus,
         photo.createdAt,
         photo.updatedAt,

@@ -37,6 +37,7 @@ import {
 } from '@/utils/streak.utils';
 import type {
   AppTabKey,
+  ArchiveFaceFilter,
   ArchiveViewMode,
   CalendarFrameStyle,
   DateCategory,
@@ -75,6 +76,8 @@ interface AppState {
   archiveMonthFilter: string; // 'all' or 'YYYY-MM'
   archiveSpecialOnly: boolean;
   archiveSenderFilter: string;
+  archiveSearchQuery: string;
+  archiveFaceFilter: ArchiveFaceFilter;
   selectedMapPhotoId: string | null;
   dismissedOnThisDay: boolean;
   lastAddedDateKey: string | null;
@@ -97,9 +100,17 @@ interface AppState {
   onThisDayOpen: boolean;
   widgetPreviewOpen: boolean;
   streakReminderEnabled: boolean;
+  onboardingCompleted: boolean;
 
   // Actions
   bootstrap: () => Promise<void>;
+  completeOnboarding: (params: {
+    userName: string;
+    spaceName: string;
+    spaceType: SpaceMode;
+    themeId: ThemePresetId;
+    mode: 'sample' | 'empty';
+  }) => Promise<void>;
   setActiveTab: (tab: AppTabKey) => void;
   setTabMinimized: (minimized: boolean) => void;
   shiftCalendarMonth: (delta: number) => void;
@@ -107,6 +118,8 @@ interface AppState {
   setArchiveMonthFilter: (filter: string) => void;
   toggleArchiveSpecialOnly: () => void;
   setArchiveSenderFilter: (sender: string) => void;
+  setArchiveSearchQuery: (query: string) => void;
+  setArchiveFaceFilter: (filter: ArchiveFaceFilter) => void;
   resetArchiveFilters: () => void;
   setSelectedMapPhotoId: (photoId: string | null) => void;
 
@@ -143,6 +156,10 @@ interface AppState {
     special: boolean;
     sticker: string;
     targetDateKey?: string | null;
+    focalX?: number;
+    focalY?: number;
+    faceCount?: number;
+    smileScore?: number;
   }) => Promise<void>;
   updatePapDetails: (params: {
     photoId: string;
@@ -214,6 +231,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   archiveMonthFilter: 'all',
   archiveSpecialOnly: false,
   archiveSenderFilter: 'all',
+  archiveSearchQuery: '',
+  archiveFaceFilter: 'all',
   selectedMapPhotoId: null,
   dismissedOnThisDay: false,
   lastAddedDateKey: null,
@@ -234,10 +253,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   onThisDayOpen: false,
   widgetPreviewOpen: false,
   streakReminderEnabled: false,
+  onboardingCompleted: true,
 
   bootstrap: async () => {
     getDatabase();
-    await seedInitialDataIfEmpty();
+    const existingSpaces = spaceRepository.getAllSpaces();
+    const onboardingDonePref = spaceRepository.getPreference('onboardingCompleted');
+
+    if (existingSpaces.length === 0 && onboardingDonePref !== 'true') {
+      const savedDark = spaceRepository.getPreference('darkMode') === 'true';
+      set({
+        isReady: true,
+        onboardingCompleted: false,
+        darkMode: savedDark,
+        spaces: [],
+        activeSpaceId: '',
+        photosBySpace: {},
+        datesBySpace: {},
+        onThisDayBySpace: {},
+        storageBytes: 0,
+      });
+      return;
+    }
+
+    if (existingSpaces.length > 0 && onboardingDonePref !== 'true') {
+      spaceRepository.setPreference('onboardingCompleted', 'true');
+    }
+
+    if (existingSpaces.length === 0) {
+      await seedInitialDataIfEmpty();
+    }
 
     const spaces = spaceRepository.getAllSpaces();
     const savedActiveId = spaceRepository.getPreference('activeSpaceId');
@@ -262,6 +307,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({
       isReady: true,
+      onboardingCompleted: true,
       darkMode: savedDark,
       streakReminderEnabled,
       localUserName,
@@ -274,6 +320,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     syncWidgetForSpace({ spaces, activeSpaceId, photosBySpace, datesBySpace });
+  },
+
+  completeOnboarding: async ({ userName, spaceName, spaceType, themeId, mode }) => {
+    const cleanUser = userName.trim() || 'Kamu';
+    const cleanSpace = spaceName.trim() || (spaceType === 'couple' ? 'Kita Berdua' : 'Circle Kami');
+
+    spaceRepository.setLocalUserName(cleanUser);
+
+    if (mode === 'sample') {
+      await seedInitialDataIfEmpty();
+      const seeded = spaceRepository.getAllSpaces();
+      if (seeded[0]) {
+        spaceRepository.renameSpace(seeded[0].id, cleanSpace);
+        spaceRepository.updateTheme(seeded[0].id, themeId);
+        spaceRepository.setPreference('activeSpaceId', seeded[0].id);
+      }
+    } else {
+      const created = spaceRepository.createSpace({
+        name: cleanSpace,
+        type: spaceType,
+        themeId,
+      });
+      spaceRepository.setPreference('activeSpaceId', created.id);
+    }
+
+    spaceRepository.setPreference('onboardingCompleted', 'true');
+    await get().bootstrap();
+    get().showToast(
+      mode === 'sample'
+        ? `Selamat datang, ${cleanUser}! Data contoh siap dijelajahi`
+        : `Selamat datang, ${cleanUser}! Ruang "${cleanSpace}" siap diisi`
+    );
   },
 
   setActiveTab: (tab) => set({ activeTab: tab, tabMinimized: false }),
@@ -296,11 +374,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setArchiveSenderFilter: (sender) =>
     set({ archiveSenderFilter: sender, selectedMapPhotoId: null, tabMinimized: false }),
+  setArchiveSearchQuery: (query) =>
+    set({ archiveSearchQuery: query, selectedMapPhotoId: null, tabMinimized: false }),
+  setArchiveFaceFilter: (filter) =>
+    set({ archiveFaceFilter: filter, selectedMapPhotoId: null, tabMinimized: false }),
   resetArchiveFilters: () =>
     set({
       archiveMonthFilter: 'all',
       archiveSpecialOnly: false,
       archiveSenderFilter: 'all',
+      archiveSearchQuery: '',
+      archiveFaceFilter: 'all',
       selectedMapPhotoId: null,
       tabMinimized: false,
     }),
@@ -540,6 +624,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     special,
     sticker,
     targetDateKey,
+    focalX = 0.5,
+    focalY = 0.5,
+    faceCount = 0,
+    smileScore = 0,
   }) => {
     const state = get();
     const targetSpace = state.spaces.find((s) => s.id === spaceId);
@@ -590,6 +678,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       reactions: { '❤️': 1, '😂': 0, '🔥': 0, '🥹': 0 },
       myReacts: ['❤️'],
       comments: [],
+      focalX,
+      focalY,
+      faceCount,
+      smileScore,
       syncStatus: 'local_only',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -1008,6 +1100,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       archiveMonthFilter: 'all',
       archiveSpecialOnly: false,
       archiveSenderFilter: 'all',
+      archiveSearchQuery: '',
+      archiveFaceFilter: 'all',
       selectedMapPhotoId: photoId,
     }),
 

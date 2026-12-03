@@ -1,13 +1,36 @@
+import { NativeModules, Platform } from 'react-native';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import type { RefObject } from 'react';
 import type { ViewShotRef } from 'react-native-view-shot';
 
-import { getPhotoBase64ForPdf } from '@/services/fileStorage.service';
+import {
+  getPhotoBase64ForPdf,
+  resolvePhotoUri,
+} from '@/services/fileStorage.service';
 import { getSpaceThemePreset } from '@/theme/spaceThemes';
-import { formatMonthYearLabel, getMonthPrefix } from '@/utils/date.utils';
+import {
+  formatIndonesianDate,
+  formatMonthYearLabel,
+  getMonthPrefix,
+} from '@/utils/date.utils';
+import { scorePhotoForRecap } from '@/utils/face.utils';
 import type { PapPhoto, Space } from '@/types/domain.types';
+
+interface KalaExportNativeModule {
+  renderCollagePoster?: (
+    payloadJson: string,
+    saveToGallery: boolean
+  ) => Promise<{ uri: string; savedToGallery: boolean }>;
+  renderPolaroidCard?: (
+    payloadJson: string,
+    saveToGallery: boolean
+  ) => Promise<{ uri: string; savedToGallery: boolean }>;
+  exportMonthlyPdf?: (payloadJson: string) => Promise<string>;
+}
+
+const nativeExport = NativeModules.KalaExport as KalaExportNativeModule | undefined;
 
 function escapeHtml(text: string): string {
   return text
@@ -17,21 +40,180 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function selectRecapPhotos(spacePhotos: PapPhoto[], year: number, month: number): PapPhoto[] {
+  const prefix = getMonthPrefix(year, month);
+  const monthPhotos = spacePhotos.filter((p) => p.dateKey.startsWith(prefix));
+  const base = monthPhotos.length > 0 ? monthPhotos : spacePhotos;
+  return [...base].sort((a, b) => scorePhotoForRecap(b) - scorePhotoForRecap(a));
+}
+
+async function saveUriToGalleryFallback(uri: string): Promise<{ ok: boolean; reason?: string }> {
+  const permission = await MediaLibrary.requestPermissionsAsync(true);
+  if (!permission.granted) {
+    return { ok: false, reason: 'Izin galeri diperlukan untuk menyimpan gambar.' };
+  }
+  await MediaLibrary.saveToLibraryAsync(uri);
+  return { ok: true };
+}
+
+export interface CollageExportParams {
+  space: Space;
+  year: number;
+  month: number;
+  photos: PapPhoto[];
+  darkMode: boolean;
+  viewRef: RefObject<ViewShotRef | null>;
+}
+
 export async function saveCollagePosterToGallery(
-  viewRef: RefObject<ViewShotRef | null>
+  params: CollageExportParams
 ): Promise<{ ok: boolean; reason?: string }> {
-  if (!viewRef.current) {
+  const ranked = selectRecapPhotos(params.photos, params.year, params.month).slice(0, 6);
+  const theme = getSpaceThemePreset(params.space.themeId);
+  const monthLabel = formatMonthYearLabel(params.year, params.month);
+
+  if (Platform.OS === 'android' && nativeExport?.renderCollagePoster) {
+    const payload = {
+      spaceName: params.space.name,
+      monthLabel,
+      accentColor: theme.accent,
+      streakDays: params.space.streakDays,
+      darkMode: params.darkMode,
+      photos: ranked.map((p) => ({
+        path: resolvePhotoUri(p.localPath),
+        focalX: p.focalX ?? 0.5,
+        focalY: p.focalY ?? 0.5,
+        dateLabel: `${p.dateKey.slice(8, 10)}/${p.dateKey.slice(5, 7)}`,
+        special: p.special,
+      })),
+    };
+    const res = await nativeExport.renderCollagePoster(JSON.stringify(payload), true);
+    if (res.savedToGallery) {
+      return { ok: true };
+    }
+    return saveUriToGalleryFallback(res.uri);
+  }
+
+  if (!params.viewRef.current) {
+    return { ok: false, reason: 'Pratinjau kolase belum siap.' };
+  }
+  const uri = await params.viewRef.current.capture();
+  return saveUriToGalleryFallback(uri);
+}
+
+export async function shareCollagePoster(
+  params: CollageExportParams
+): Promise<{ ok: boolean; reason?: string }> {
+  const canShare = await Sharing.isAvailableAsync();
+  if (!canShare) {
+    return { ok: false, reason: 'Fitur berbagi tidak tersedia di perangkat ini.' };
+  }
+
+  const ranked = selectRecapPhotos(params.photos, params.year, params.month).slice(0, 6);
+  const theme = getSpaceThemePreset(params.space.themeId);
+  const monthLabel = formatMonthYearLabel(params.year, params.month);
+
+  let uri: string;
+  if (Platform.OS === 'android' && nativeExport?.renderCollagePoster) {
+    const payload = {
+      spaceName: params.space.name,
+      monthLabel,
+      accentColor: theme.accent,
+      streakDays: params.space.streakDays,
+      darkMode: params.darkMode,
+      photos: ranked.map((p) => ({
+        path: resolvePhotoUri(p.localPath),
+        focalX: p.focalX ?? 0.5,
+        focalY: p.focalY ?? 0.5,
+        dateLabel: `${p.dateKey.slice(8, 10)}/${p.dateKey.slice(5, 7)}`,
+        special: p.special,
+      })),
+    };
+    const res = await nativeExport.renderCollagePoster(JSON.stringify(payload), false);
+    uri = res.uri;
+  } else if (params.viewRef.current) {
+    uri = await params.viewRef.current.capture();
+  } else {
     return { ok: false, reason: 'Pratinjau kolase belum siap.' };
   }
 
-  const permission = await MediaLibrary.requestPermissionsAsync();
-  if (!permission.granted) {
-    return { ok: false, reason: 'Izin galeri diperlukan untuk menyimpan poster.' };
+  await Sharing.shareAsync(uri, {
+    mimeType: 'image/png',
+    dialogTitle: `Poster ${params.space.name} · ${monthLabel}`,
+  });
+  return { ok: true };
+}
+
+export interface PolaroidCardParams {
+  photo: PapPhoto;
+  space: Space;
+  viewRef: RefObject<ViewShotRef | null>;
+}
+
+export async function savePhotoCardToGallery(
+  params: PolaroidCardParams
+): Promise<{ ok: boolean; reason?: string }> {
+  const theme = getSpaceThemePreset(params.space.themeId);
+
+  if (Platform.OS === 'android' && nativeExport?.renderPolaroidCard) {
+    const payload = {
+      spaceName: params.space.name,
+      dateLabel: formatIndonesianDate(params.photo.dateKey),
+      locationName: params.photo.location?.name ?? '',
+      caption: params.photo.caption || 'PAP harian',
+      accentColor: theme.accent,
+      path: resolvePhotoUri(params.photo.localPath),
+      focalX: params.photo.focalX ?? 0.5,
+      focalY: params.photo.focalY ?? 0.5,
+    };
+    const res = await nativeExport.renderPolaroidCard(JSON.stringify(payload), true);
+    if (res.savedToGallery) {
+      return { ok: true };
+    }
+    return saveUriToGalleryFallback(res.uri);
   }
 
-  const uri = await viewRef.current.capture();
+  if (!params.viewRef.current) {
+    return { ok: false, reason: 'Kartu foto belum siap.' };
+  }
+  const uri = await params.viewRef.current.capture();
+  return saveUriToGalleryFallback(uri);
+}
 
-  await MediaLibrary.saveToLibraryAsync(uri);
+export async function sharePhotoCardImage(
+  params: PolaroidCardParams
+): Promise<{ ok: boolean; reason?: string }> {
+  const canShare = await Sharing.isAvailableAsync();
+  if (!canShare) {
+    return { ok: false, reason: 'Fitur berbagi tidak tersedia di perangkat ini.' };
+  }
+
+  const theme = getSpaceThemePreset(params.space.themeId);
+  let uri: string;
+
+  if (Platform.OS === 'android' && nativeExport?.renderPolaroidCard) {
+    const payload = {
+      spaceName: params.space.name,
+      dateLabel: formatIndonesianDate(params.photo.dateKey),
+      locationName: params.photo.location?.name ?? '',
+      caption: params.photo.caption || 'PAP harian',
+      accentColor: theme.accent,
+      path: resolvePhotoUri(params.photo.localPath),
+      focalX: params.photo.focalX ?? 0.5,
+      focalY: params.photo.focalY ?? 0.5,
+    };
+    const res = await nativeExport.renderPolaroidCard(JSON.stringify(payload), false);
+    uri = res.uri;
+  } else if (params.viewRef.current) {
+    uri = await params.viewRef.current.capture();
+  } else {
+    return { ok: false, reason: 'Kartu foto belum siap.' };
+  }
+
+  await Sharing.shareAsync(uri, {
+    mimeType: 'image/png',
+    dialogTitle: `${params.space.name} · Kala`,
+  });
   return { ok: true };
 }
 
@@ -42,20 +224,50 @@ export async function exportMonthlyCalendarPdf(params: {
   photos: PapPhoto[];
 }): Promise<void> {
   const prefix = getMonthPrefix(params.year, params.month);
-  const monthPhotos = params.photos
-    .filter((p) => p.dateKey.startsWith(prefix))
-    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  const exactMonth = params.photos.filter((p) => p.dateKey.startsWith(prefix));
+  const selectedPhotos = (exactMonth.length > 0 ? exactMonth : params.photos).sort((a, b) =>
+    a.dateKey.localeCompare(b.dateKey)
+  );
 
   const theme = getSpaceThemePreset(params.space.themeId);
   const monthTitle = formatMonthYearLabel(params.year, params.month);
 
+  if (Platform.OS === 'android' && nativeExport?.exportMonthlyPdf) {
+    const payload = {
+      spaceName: params.space.name,
+      monthLabel: monthTitle,
+      accentColor: theme.accent,
+      streakDays: params.space.streakDays,
+      photos: selectedPhotos.slice(0, 18).map((photo) => ({
+        path: resolvePhotoUri(photo.localPath),
+        focalX: photo.focalX ?? 0.5,
+        focalY: photo.focalY ?? 0.5,
+        dateLabel: `${photo.dateKey.slice(8, 10)}/${photo.dateKey.slice(5, 7)}`,
+        senderName: photo.senderName,
+        caption: photo.caption || 'PAP harian',
+        special: photo.special,
+      })),
+    };
+    const pdfUri = await nativeExport.exportMonthlyPdf(JSON.stringify(payload));
+    const canShare = await Sharing.isAvailableAsync();
+    if (canShare) {
+      await Sharing.shareAsync(pdfUri, {
+        mimeType: 'application/pdf',
+        dialogTitle: `Ekspor Kalender ${monthTitle}`,
+      });
+    }
+    return;
+  }
+
   const cardsHtml = await Promise.all(
-    monthPhotos.slice(0, 18).map(async (photo) => {
+    selectedPhotos.slice(0, 18).map(async (photo) => {
       const dataUri = await getPhotoBase64ForPdf(photo.localPath);
       const dayLabel = `${photo.dateKey.slice(8, 10)}/${photo.dateKey.slice(5, 7)}`;
+      const posX = Math.round((photo.focalX ?? 0.5) * 100);
+      const posY = Math.round((photo.focalY ?? 0.5) * 100);
       return `
         <div class="card">
-          ${dataUri ? `<img src="${dataUri}" />` : `<div class="placeholder"></div>`}
+          ${dataUri ? `<img src="${dataUri}" style="object-position: ${posX}% ${posY}%;" />` : `<div class="placeholder"></div>`}
           <div class="meta">
             <span class="day">${dayLabel}${photo.special ? ' ✨' : ''}</span>
             <span class="sender">${escapeHtml(photo.senderName)}</span>
@@ -89,7 +301,7 @@ export async function exportMonthlyCalendarPdf(params: {
       <div class="header">
         <div>
           <h1>${escapeHtml(params.space.name)} · ${escapeHtml(monthTitle)}</h1>
-          <div class="sub">Rekap Kalender Visual Kala · ${monthPhotos.length} PAP tersimpan</div>
+          <div class="sub">Rekap Kalender Visual Kala · ${selectedPhotos.length} PAP tersimpan</div>
         </div>
         <div class="badge">Streak ${params.space.streakDays} hr</div>
       </div>

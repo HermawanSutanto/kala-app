@@ -1,16 +1,21 @@
-import type { PapPhoto, SpaceMode } from '@/types/domain.types';
+import type { ArchiveFaceFilter, PapPhoto, SpaceMode } from '@/types/domain.types';
 
 export interface ArchiveFilterParams {
   spaceType: SpaceMode;
   monthFilter: string; // 'all' or 'YYYY-MM'
   specialOnly: boolean;
   senderFilter: string; // 'all' or senderName
+  searchQuery?: string;
+  faceFilter?: ArchiveFaceFilter;
 }
 
 export function filterArchivePhotos(
   photos: PapPhoto[],
   params: ArchiveFilterParams
 ): PapPhoto[] {
+  const query = (params.searchQuery ?? '').trim().toLowerCase();
+  const faceFilter = params.faceFilter ?? 'all';
+
   return photos
     .filter((p) => {
       if (params.monthFilter !== 'all' && !p.dateKey.startsWith(params.monthFilter)) {
@@ -25,6 +30,30 @@ export function filterArchivePhotos(
         p.senderName !== params.senderFilter
       ) {
         return false;
+      }
+      if (faceFilter === 'with_faces' && (p.faceCount ?? 0) < 1) {
+        return false;
+      }
+      if (faceFilter === 'couple_group' && (p.faceCount ?? 0) < 2) {
+        return false;
+      }
+      if (faceFilter === 'smiles' && (p.smileScore ?? 0) < 0.65) {
+        return false;
+      }
+      if (query.length > 0) {
+        const haystack = [
+          p.caption,
+          p.senderName,
+          p.dateKey,
+          p.location?.name ?? '',
+          p.location?.shortName ?? '',
+          ...p.comments.map((c) => c.text),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(query)) {
+          return false;
+        }
       }
       return true;
     })
