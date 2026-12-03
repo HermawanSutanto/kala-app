@@ -8,6 +8,10 @@ import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { computeDaysLeft } from '@/utils/date.utils';
+import type { ImportantDate, PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
+const EMPTY_DATES: ImportantDate[] = [];
 
 export function WidgetPreviewModal() {
   const visible = useAppStore((s) => s.widgetPreviewOpen);
@@ -17,8 +21,8 @@ export function WidgetPreviewModal() {
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
-  const dates = useAppStore((s) => s.datesBySpace[s.activeSpaceId] ?? []);
+  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
+  const dates = useAppStore((s) => s.datesBySpace[s.activeSpaceId] ?? EMPTY_DATES);
   const { spaceTheme, fonts } = useAppTheme();
 
   if (!activeSpace) return null;

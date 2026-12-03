@@ -14,6 +14,8 @@ import { useAppTheme } from '@/theme/useAppTheme';
 import { formatDayMonthShort } from '@/utils/date.utils';
 import type { PapPhoto } from '@/types/domain.types';
 
+const EMPTY_PHOTOS: PapPhoto[] = [];
+
 interface PhotoMapViewProps {
   photosWithLocation: PapPhoto[];
   allPhotos?: PapPhoto[];
@@ -49,7 +51,7 @@ export function PhotoMapView({
   spaceColorById = {},
   spaceNameById = {},
 }: PhotoMapViewProps) {
-  const activeSpacePhotos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const activeSpacePhotos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
   const allSpacePhotos = allPhotos ?? activeSpacePhotos;
   const selectedMapPhotoId = useAppStore((s) => s.selectedMapPhotoId);
   const setSelectedMapPhotoId = useAppStore((s) => s.setSelectedMapPhotoId);

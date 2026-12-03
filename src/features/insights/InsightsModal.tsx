@@ -8,6 +8,9 @@ import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { formatMonthYearLabel } from '@/utils/date.utils';
 import { computeSpaceInsights } from '@/utils/insights.utils';
+import type { PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
 
 export function InsightsModal() {
   const visible = useAppStore((s) => s.insightsOpen);
@@ -17,7 +20,7 @@ export function InsightsModal() {
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
   const { colors, spaceTheme, fonts } = useAppTheme();
 
   const summary = useMemo(

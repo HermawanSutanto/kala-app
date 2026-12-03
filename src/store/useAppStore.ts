@@ -440,6 +440,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         spaces: [],
         activeSpaceId: '',
         photosBySpace: {},
+        trashedBySpace: {},
         datesBySpace: {},
         onThisDayBySpace: {},
         storageBytes: 0,
@@ -802,8 +803,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         prev.activeSpaceId === spaceId ? (spaces[0]?.id ?? '') : prev.activeSpaceId;
       spaceRepository.setPreference('activeSpaceId', nextActiveId);
 
+      const nextViewAll = spaces.length > 1 ? prev.viewAllSpaces : false;
+      if (!nextViewAll) {
+        spaceRepository.setPreference('viewAllSpaces', 'false');
+      }
+
       const photosBySpace = { ...prev.photosBySpace };
       delete photosBySpace[spaceId];
+      const trashedBySpace = { ...prev.trashedBySpace };
+      delete trashedBySpace[spaceId];
       const datesBySpace = { ...prev.datesBySpace };
       delete datesBySpace[spaceId];
       const onThisDayBySpace = { ...prev.onThisDayBySpace };
@@ -813,12 +821,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         spaces,
         activeSpaceId: nextActiveId,
+        viewAllSpaces: nextViewAll,
         photosBySpace,
+        trashedBySpace,
         datesBySpace,
         onThisDayBySpace,
         storageBytes,
         selectedMapPhotoId: null,
         spaceSwitcherOpen: false,
+        pendingSyncCount: syncQueueRepository.getPendingCount(),
       };
     });
     get().showToast(`Space "${target.name}" dihapus`);
@@ -933,16 +944,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       themeId: 'terracotta',
     });
     spaceRepository.setPreference('activeSpaceId', freshSpace.id);
+    spaceRepository.setPreference('viewAllSpaces', 'false');
     const storageBytes = await calculateLocalPhotosStorageBytes();
 
     const photosBySpace: Record<string, PapPhoto[]> = { [freshSpace.id]: [] };
+    const trashedBySpace: Record<string, PapPhoto[]> = { [freshSpace.id]: [] };
     const datesBySpace: Record<string, ImportantDate[]> = { [freshSpace.id]: [] };
     const onThisDayBySpace: Record<string, OnThisDayMemory | null> = { [freshSpace.id]: null };
 
     set({
       spaces: [freshSpace],
       activeSpaceId: freshSpace.id,
+      viewAllSpaces: false,
       photosBySpace,
+      trashedBySpace,
       datesBySpace,
       onThisDayBySpace,
       storageBytes,
@@ -950,7 +965,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       archiveMonthFilter: 'all',
       archiveSenderFilter: 'all',
       archiveSpecialOnly: false,
+      archiveSearchQuery: '',
+      archiveFaceFilter: 'all',
+      archiveMoodFilter: 'all',
       selectedMapPhotoId: null,
+      photoStackTarget: null,
+      dismissedOnThisDay: false,
+      pendingSyncCount: 0,
     });
     syncWidgetForSpace({
       spaces: [freshSpace],

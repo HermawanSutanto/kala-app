@@ -9,6 +9,9 @@ import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { formatIndonesianDate } from '@/utils/date.utils';
+import type { PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
 
 function daysRemainingInTrash(deletedAt?: string | null): number {
   if (!deletedAt) return 30;
@@ -22,7 +25,7 @@ export function TrashModal() {
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const trashed = useAppStore((s) => s.trashedBySpace[s.activeSpaceId] ?? []);
+  const trashed = useAppStore((s) => s.trashedBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
   const restoreTrashedPap = useAppStore((s) => s.restoreTrashedPap);
   const permanentlyDeleteTrashedPap = useAppStore((s) => s.permanentlyDeleteTrashedPap);
   const emptyTrashForActiveSpace = useAppStore((s) => s.emptyTrashForActiveSpace);

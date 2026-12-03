@@ -21,6 +21,9 @@ import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { formatMonthYearLabel, getMonthPrefix } from '@/utils/date.utils';
 import { getPhotoContentPosition, scorePhotoForRecap } from '@/utils/face.utils';
+import type { PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
 
 export function RecapModal() {
   const visible = useAppStore((s) => s.recapOpen);
@@ -41,7 +44,7 @@ function RecapModalContent() {
   const activeSpace = useAppStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]
   );
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
   const showToast = useAppStore((s) => s.showToast);
   const { colors, spaceTheme, darkMode, fonts } = useAppTheme();
 

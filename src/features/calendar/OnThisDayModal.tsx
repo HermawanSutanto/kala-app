@@ -10,6 +10,9 @@ import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { getPhotoContentPosition } from '@/utils/face.utils';
+import type { PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
 
 export function OnThisDayModal() {
   const visible = useAppStore((s) => s.onThisDayOpen);
@@ -19,7 +22,7 @@ export function OnThisDayModal() {
   );
   const memory = useAppStore((s) => s.onThisDayBySpace[s.activeSpaceId] ?? null);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
-  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? []);
+  const photos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
   const { spaceTheme, fonts } = useAppTheme();
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
 
