@@ -137,6 +137,31 @@ export async function deleteLocalPhoto(relativePath: string): Promise<void> {
   }
 }
 
+export async function deleteSpacePhotoDir(spaceId: string): Promise<void> {
+  if (!spaceId) return;
+  try {
+    const dirUri = `${ROOT_DIR}${PHOTOS_SUBDIR}/${spaceId}/`;
+    const info = await FileSystem.getInfoAsync(dirUri);
+    if (info.exists) {
+      await FileSystem.deleteAsync(dirUri, { idempotent: true });
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+export async function deleteAllLocalPhotos(): Promise<void> {
+  try {
+    const photosRoot = `${ROOT_DIR}${PHOTOS_SUBDIR}/`;
+    const info = await FileSystem.getInfoAsync(photosRoot);
+    if (info.exists) {
+      await FileSystem.deleteAsync(photosRoot, { idempotent: true });
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
 export async function getPhotoThumbnailDataUri(relativePath: string): Promise<string | null> {
   try {
     const uri = resolvePhotoUri(relativePath);

@@ -173,6 +173,28 @@ export const photoRepository = {
     );
   },
 
+  updatePhotoDetails(
+    photoId: string,
+    params: { caption: string; location: PhotoLocation | null; sticker: string | null }
+  ): void {
+    const db = getDatabase();
+    db.runSync(
+      'UPDATE pap_photos SET caption = ?, location_json = ?, sticker = ?, updated_at = ? WHERE id = ?;',
+      [
+        params.caption.trim() || 'PAP harian',
+        params.location ? JSON.stringify(params.location) : null,
+        params.sticker,
+        new Date().toISOString(),
+        photoId,
+      ]
+    );
+  },
+
+  deleteComment(commentId: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM photo_comments WHERE id = ?;', [commentId]);
+  },
+
   updateReactions(
     photoId: string,
     reactions: Record<ReactionEmoji, number>,

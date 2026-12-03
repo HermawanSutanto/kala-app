@@ -103,6 +103,31 @@ export const dateRepository = {
     );
   },
 
+  updateDate(
+    dateId: string,
+    params: {
+      title: string;
+      dateIso: string;
+      category: DateCategory;
+      notificationId: string | null;
+    }
+  ): void {
+    const db = getDatabase();
+    db.runSync(
+      `UPDATE important_dates
+       SET title = ?, date_iso = ?, category = ?, notification_id = ?, updated_at = ?
+       WHERE id = ?;`,
+      [
+        params.title.trim(),
+        params.dateIso,
+        params.category,
+        params.notificationId,
+        new Date().toISOString(),
+        dateId,
+      ]
+    );
+  },
+
   deleteDate(dateId: string): void {
     const db = getDatabase();
     db.runSync('DELETE FROM important_dates WHERE id = ?;', [dateId]);

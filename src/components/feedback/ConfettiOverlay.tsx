@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Dimensions, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
@@ -61,14 +61,27 @@ function ConfettiPiece({ spec }: { spec: ParticleSpec }) {
   );
 }
 
+function pseudoRandom(seed: number): number {
+  const raw = Math.sin(seed * 12.9898) * 43758.5453;
+  return raw - Math.floor(raw);
+}
+
 export function ConfettiOverlay() {
   const confettiNonce = useAppStore((s) => s.confettiNonce);
   const { spaceTheme } = useAppTheme();
   const reduceMotion = useReducedMotion();
-  const [particles, setParticles] = useState<ParticleSpec[]>([]);
+  const [clearedNonce, setClearedNonce] = useState(0);
 
   useEffect(() => {
     if (confettiNonce === 0 || reduceMotion) return;
+    const timer = setTimeout(() => setClearedNonce(confettiNonce), 1250);
+    return () => clearTimeout(timer);
+  }, [confettiNonce, reduceMotion]);
+
+  const particles = useMemo<ParticleSpec[]>(() => {
+    if (confettiNonce === 0 || reduceMotion || clearedNonce === confettiNonce) {
+      return [];
+    }
     const { width, height } = Dimensions.get('window');
     const palette = [
       spaceTheme.accent,
@@ -79,26 +92,25 @@ export function ConfettiOverlay() {
       '#FFFFFF',
     ];
 
-    const burst: ParticleSpec[] = Array.from({ length: 32 }, (_, idx) => {
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
-      const dist = 110 + Math.random() * 190;
+    return Array.from({ length: 32 }, (_, idx) => {
+      const r1 = pseudoRandom(confettiNonce * 100 + idx * 3 + 1);
+      const r2 = pseudoRandom(confettiNonce * 100 + idx * 3 + 2);
+      const r3 = pseudoRandom(confettiNonce * 100 + idx * 3 + 3);
+      const angle = -Math.PI / 2 + (r1 - 0.5) * 1.9;
+      const dist = 110 + r2 * 190;
       return {
         id: confettiNonce * 100 + idx,
-        startX: width * (0.28 + Math.random() * 0.44),
+        startX: width * (0.28 + r3 * 0.44),
         startY: height * 0.28,
         dx: Math.cos(angle) * dist,
         dy: Math.sin(angle) * dist - 40,
-        w: 6 + Math.random() * 5,
-        h: 4 + Math.random() * 4,
-        rotEnd: (Math.random() - 0.5) * 720,
+        w: 6 + r1 * 5,
+        h: 4 + r2 * 4,
+        rotEnd: (r3 - 0.5) * 720,
         color: palette[idx % palette.length]!,
       };
     });
-
-    setParticles(burst);
-    const timer = setTimeout(() => setParticles([]), 1250);
-    return () => clearTimeout(timer);
-  }, [confettiNonce, reduceMotion, spaceTheme.accent]);
+  }, [clearedNonce, confettiNonce, reduceMotion, spaceTheme.accent]);
 
   if (particles.length === 0) return null;
 

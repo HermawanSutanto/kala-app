@@ -8,16 +8,33 @@ import { spaceRepository } from '@/repositories/space.repository';
 import {
   calculateLocalPhotosStorageBytes,
   copyBundledSampleToLocal,
+  deleteAllLocalPhotos,
+  deleteSpacePhotoDir,
   saveProcessedPhoto,
 } from '@/services/fileStorage.service';
 import {
   cancelScheduledReminder,
+  scheduleDailyStreakReminder,
   scheduleDateReminderH1,
 } from '@/services/localNotification.service';
+import {
+  exportLocalBackupFile,
+  importLocalBackupFile,
+} from '@/services/localBackup.service';
 import { syncLocalWidgetSnapshot } from '@/services/widgetBridge.service';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
-import { formatTimeHHMM, getTodayDateKey, shiftMonth } from '@/utils/date.utils';
+import {
+  formatTimeHHMM,
+  getTodayDateKey,
+  parseIsoDate,
+  shiftMonth,
+} from '@/utils/date.utils';
+import { triggerHaptic } from '@/utils/haptics.utils';
 import { generateUuid } from '@/utils/id.utils';
+import {
+  computeNextStreakAfterAdd,
+  computeNextStreakAfterDelete,
+} from '@/utils/streak.utils';
 import type {
   AppTabKey,
   ArchiveViewMode,
@@ -41,6 +58,7 @@ export interface PhotoStackTarget {
 interface AppState {
   isReady: boolean;
   darkMode: boolean;
+  localUserName: string;
   spaces: Space[];
   activeSpaceId: string;
   photosBySpace: Record<string, PapPhoto[]>;
@@ -69,13 +87,16 @@ interface AppState {
   // Modal / Sheet flags
   composerOpen: boolean;
   composerPrefillPrompt: string;
+  composerDateKey: string | null;
   photoStackTarget: PhotoStackTarget | null;
   spaceSwitcherOpen: boolean;
   createSpaceOpen: boolean;
   addDateOpen: boolean;
+  editingDate: ImportantDate | null;
   recapOpen: boolean;
   onThisDayOpen: boolean;
   widgetPreviewOpen: boolean;
+  streakReminderEnabled: boolean;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -91,21 +112,27 @@ interface AppState {
 
   switchSpace: (spaceId: string) => void;
   createSpace: (params: { name: string; type: SpaceMode; themeId: ThemePresetId }) => void;
+  renameActiveSpace: (name: string) => void;
+  deleteSpace: (spaceId: string) => Promise<void>;
+  setLocalUserName: (name: string) => void;
+  resetDemoDataToFreshSpace: () => Promise<void>;
   toggleDarkMode: () => void;
   setSpaceTheme: (themeId: ThemePresetId) => void;
   setSpaceFrame: (frameStyle: CalendarFrameStyle) => void;
   toggleSpaceHd: () => void;
 
-  openComposer: (prefillPrompt?: string) => void;
+  openComposer: (prefillPrompt?: string, dateKey?: string | null) => void;
   closeComposer: () => void;
   openPhotoStack: (dateKey: string, initialIndex?: number) => void;
   closePhotoStack: () => void;
   setSpaceSwitcherOpen: (open: boolean) => void;
   setCreateSpaceOpen: (open: boolean) => void;
-  setAddDateOpen: (open: boolean) => void;
+  setAddDateOpen: (open: boolean, editing?: ImportantDate | null) => void;
   setRecapOpen: (open: boolean) => void;
   setOnThisDayOpen: (open: boolean) => void;
   setWidgetPreviewOpen: (open: boolean) => void;
+  dismissOnThisDay: () => void;
+  jumpToTodayMonth: () => void;
 
   submitPap: (params: {
     spaceId: string;
@@ -115,19 +142,36 @@ interface AppState {
     location: PhotoLocation | null;
     special: boolean;
     sticker: string;
+    targetDateKey?: string | null;
   }) => Promise<void>;
+  updatePapDetails: (params: {
+    photoId: string;
+    caption: string;
+    location: PhotoLocation | null;
+    sticker: string | null;
+  }) => void;
   deletePap: (photo: PapPhoto) => Promise<void>;
   toggleSpecial: (photoId: string) => void;
   toggleReaction: (photoId: string, emoji: ReactionEmoji) => void;
   addComment: (photoId: string, text: string) => void;
+  deleteComment: (photoId: string, commentId: string) => void;
 
   addImportantDate: (params: {
     title: string;
     dateIso: string;
     category: DateCategory;
   }) => Promise<void>;
+  updateImportantDate: (params: {
+    dateId: string;
+    title: string;
+    dateIso: string;
+    category: DateCategory;
+  }) => Promise<void>;
   toggleDateReminder: (dateId: string) => Promise<void>;
   deleteImportantDate: (dateId: string) => Promise<void>;
+  toggleStreakReminder: () => Promise<void>;
+  exportBackup: () => Promise<void>;
+  importBackup: () => Promise<void>;
 
   jumpToMapPhoto: (photoId: string) => void;
   showToast: (message: string) => void;
@@ -154,6 +198,7 @@ function syncWidgetForSpace(state: {
 export const useAppStore = create<AppState>((set, get) => ({
   isReady: false,
   darkMode: false,
+  localUserName: 'Kamu',
   spaces: [],
   activeSpaceId: '',
   photosBySpace: {},
@@ -179,13 +224,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   composerOpen: false,
   composerPrefillPrompt: '',
+  composerDateKey: null,
   photoStackTarget: null,
   spaceSwitcherOpen: false,
   createSpaceOpen: false,
   addDateOpen: false,
+  editingDate: null,
   recapOpen: false,
   onThisDayOpen: false,
   widgetPreviewOpen: false,
+  streakReminderEnabled: false,
 
   bootstrap: async () => {
     getDatabase();
@@ -194,6 +242,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const spaces = spaceRepository.getAllSpaces();
     const savedActiveId = spaceRepository.getPreference('activeSpaceId');
     const savedDark = spaceRepository.getPreference('darkMode') === 'true';
+    const streakReminderEnabled =
+      spaceRepository.getPreference('streakReminderEnabled') === 'true';
+    const localUserName = spaceRepository.getLocalUserName();
     const activeSpaceId =
       spaces.find((s) => s.id === savedActiveId)?.id ?? spaces[0]?.id ?? '';
 
@@ -212,6 +263,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       isReady: true,
       darkMode: savedDark,
+      streakReminderEnabled,
+      localUserName,
       spaces,
       activeSpaceId,
       photosBySpace,
@@ -298,6 +351,120 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast(`Space "${created.name}" berhasil dibuat`);
   },
 
+  renameActiveSpace: (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const { activeSpaceId } = get();
+    spaceRepository.renameSpace(activeSpaceId, trimmed);
+    set((state) => {
+      const spaces = state.spaces.map((s) =>
+        s.id === activeSpaceId ? { ...s, name: trimmed } : s
+      );
+      syncWidgetForSpace({ ...state, spaces });
+      return { spaces };
+    });
+    get().showToast(`Nama Space diubah menjadi "${trimmed}"`);
+  },
+
+  deleteSpace: async (spaceId) => {
+    const state = get();
+    if (state.spaces.length <= 1) {
+      get().showToast('Minimal harus tersisa 1 Space aktif');
+      return;
+    }
+    const target = state.spaces.find((s) => s.id === spaceId);
+    if (!target) return;
+
+    const spaceDates = state.datesBySpace[spaceId] ?? [];
+    for (const d of spaceDates) {
+      if (d.notificationId) {
+        await cancelScheduledReminder(d.notificationId);
+      }
+    }
+
+    spaceRepository.deleteSpace(spaceId);
+    await deleteSpacePhotoDir(spaceId);
+    const storageBytes = await calculateLocalPhotosStorageBytes();
+
+    set((prev) => {
+      const spaces = prev.spaces.filter((s) => s.id !== spaceId);
+      const nextActiveId =
+        prev.activeSpaceId === spaceId ? (spaces[0]?.id ?? '') : prev.activeSpaceId;
+      spaceRepository.setPreference('activeSpaceId', nextActiveId);
+
+      const photosBySpace = { ...prev.photosBySpace };
+      delete photosBySpace[spaceId];
+      const datesBySpace = { ...prev.datesBySpace };
+      delete datesBySpace[spaceId];
+      const onThisDayBySpace = { ...prev.onThisDayBySpace };
+      delete onThisDayBySpace[spaceId];
+
+      syncWidgetForSpace({ spaces, activeSpaceId: nextActiveId, photosBySpace, datesBySpace });
+      return {
+        spaces,
+        activeSpaceId: nextActiveId,
+        photosBySpace,
+        datesBySpace,
+        onThisDayBySpace,
+        storageBytes,
+        selectedMapPhotoId: null,
+        spaceSwitcherOpen: false,
+      };
+    });
+    get().showToast(`Space "${target.name}" dihapus`);
+  },
+
+  setLocalUserName: (name) => {
+    const trimmed = name.trim() || 'Kamu';
+    spaceRepository.setLocalUserName(trimmed);
+    set({ localUserName: trimmed });
+    get().showToast(`Nama profil diubah menjadi "${trimmed}"`);
+  },
+
+  resetDemoDataToFreshSpace: async () => {
+    const state = get();
+    for (const sp of state.spaces) {
+      for (const d of state.datesBySpace[sp.id] ?? []) {
+        if (d.notificationId) await cancelScheduledReminder(d.notificationId);
+      }
+    }
+    spaceRepository.clearAllData();
+    await deleteAllLocalPhotos();
+
+    const freshSpace = spaceRepository.createSpace({
+      name: 'Ruang Utamaku',
+      type: 'couple',
+      themeId: 'terracotta',
+    });
+    spaceRepository.setPreference('activeSpaceId', freshSpace.id);
+    const storageBytes = await calculateLocalPhotosStorageBytes();
+
+    const photosBySpace: Record<string, PapPhoto[]> = { [freshSpace.id]: [] };
+    const datesBySpace: Record<string, ImportantDate[]> = { [freshSpace.id]: [] };
+    const onThisDayBySpace: Record<string, OnThisDayMemory | null> = { [freshSpace.id]: null };
+
+    set({
+      spaces: [freshSpace],
+      activeSpaceId: freshSpace.id,
+      photosBySpace,
+      datesBySpace,
+      onThisDayBySpace,
+      storageBytes,
+      activeTab: 'calendar',
+      archiveMonthFilter: 'all',
+      archiveSenderFilter: 'all',
+      archiveSpecialOnly: false,
+      selectedMapPhotoId: null,
+    });
+    syncWidgetForSpace({
+      spaces: [freshSpace],
+      activeSpaceId: freshSpace.id,
+      photosBySpace,
+      datesBySpace,
+    });
+    get().showToast('Data demo dibersihkan. Siap mulai ruang pribadimu!');
+  },
+
   toggleDarkMode: () =>
     set((state) => {
       const next = !state.darkMode;
@@ -344,18 +511,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast(nextHd ? 'Foto HD Original aktif' : 'Kualitas WebP hemat aktif');
   },
 
-  openComposer: (prefillPrompt = '') =>
-    set({ composerOpen: true, composerPrefillPrompt: prefillPrompt }),
-  closeComposer: () => set({ composerOpen: false, composerPrefillPrompt: '' }),
+  openComposer: (prefillPrompt = '', dateKey = null) =>
+    set({ composerOpen: true, composerPrefillPrompt: prefillPrompt, composerDateKey: dateKey }),
+  closeComposer: () =>
+    set({ composerOpen: false, composerPrefillPrompt: '', composerDateKey: null }),
   openPhotoStack: (dateKey, initialIndex = 0) =>
     set({ photoStackTarget: { dateKey, initialIndex } }),
   closePhotoStack: () => set({ photoStackTarget: null }),
   setSpaceSwitcherOpen: (open) => set({ spaceSwitcherOpen: open }),
   setCreateSpaceOpen: (open) => set({ createSpaceOpen: open }),
-  setAddDateOpen: (open) => set({ addDateOpen: open }),
+  setAddDateOpen: (open, editing = null) =>
+    set({ addDateOpen: open, editingDate: open ? editing : null }),
   setRecapOpen: (open) => set({ recapOpen: open }),
   setOnThisDayOpen: (open) => set({ onThisDayOpen: open }),
   setWidgetPreviewOpen: (open) => set({ widgetPreviewOpen: open }),
+  dismissOnThisDay: () => set({ dismissedOnThisDay: true }),
+  jumpToTodayMonth: () => {
+    const now = new Date();
+    set({ calYear: now.getFullYear(), calMonth: now.getMonth() + 1 });
+  },
 
   submitPap: async ({
     spaceId,
@@ -365,6 +539,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     location,
     special,
     sticker,
+    targetDateKey,
   }) => {
     const state = get();
     const targetSpace = state.spaces.find((s) => s.id === spaceId);
@@ -374,6 +549,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const now = new Date();
     const nowIso = now.toISOString();
     const todayKey = getTodayDateKey(now);
+    const effectiveDateKey = targetDateKey && /^\d{4}-\d{2}-\d{2}$/.test(targetDateKey)
+      ? targetDateKey
+      : todayKey;
+    const effectiveParsed = parseIsoDate(effectiveDateKey) ?? now;
 
     const savedFile = sourceUri
       ? await saveProcessedPhoto({
@@ -394,9 +573,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newPhoto: PapPhoto = {
       id: photoId,
       spaceId: targetSpace.id,
-      dateKey: todayKey,
+      dateKey: effectiveDateKey,
       senderId: targetSpace.members[0]?.id ?? 'local-user',
-      senderName: 'Kamu',
+      senderName: state.localUserName || 'Kamu',
       capturedAt: nowIso,
       timeLabel: formatTimeHHMM(now),
       localPath: savedFile.relativePath,
@@ -417,8 +596,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       deletedAt: null,
     };
 
+    const existingDateKeys = (state.photosBySpace[targetSpace.id] ?? []).map((p) => p.dateKey);
+    const nextStreak = computeNextStreakAfterAdd(
+      targetSpace.streakDays,
+      existingDateKeys,
+      effectiveDateKey,
+      todayKey
+    );
+
     photoRepository.insertPhoto(newPhoto);
-    const nextStreak = targetSpace.streakDays + 1;
     spaceRepository.updateStreak(targetSpace.id, nextStreak);
     spaceRepository.setPreference('activeSpaceId', targetSpace.id);
 
@@ -445,33 +631,83 @@ export const useAppStore = create<AppState>((set, get) => ({
         photosBySpace,
         storageBytes: updatedStorageBytes,
         activeTab: 'calendar',
-        calYear: now.getFullYear(),
-        calMonth: now.getMonth() + 1,
+        calYear: effectiveParsed.getFullYear(),
+        calMonth: effectiveParsed.getMonth() + 1,
         tabMinimized: false,
         composerOpen: false,
         composerPrefillPrompt: '',
-        lastAddedDateKey: todayKey,
+        composerDateKey: null,
+        lastAddedDateKey: effectiveDateKey,
       };
     });
 
+    triggerHaptic('success');
     get().triggerConfetti();
-    get().showToast(`PAP tersimpan! Streak ${targetSpace.name} naik ke ${nextStreak} hari`);
+    get().showToast(
+      nextStreak > targetSpace.streakDays
+        ? `PAP tersimpan! Streak ${targetSpace.name} naik ke ${nextStreak} hari`
+        : `PAP tersimpan ke ${targetSpace.name}`
+    );
 
     setTimeout(() => {
       set({ lastAddedDateKey: null });
     }, 1000);
   },
 
+  updatePapDetails: ({ photoId, caption, location, sticker }) => {
+    const { activeSpaceId } = get();
+    const cleanedCaption = caption.trim() || 'PAP harian';
+    photoRepository.updatePhotoDetails(photoId, {
+      caption: cleanedCaption,
+      location,
+      sticker,
+    });
+    set((state) => {
+      const photosBySpace = {
+        ...state.photosBySpace,
+        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+          p.id === photoId
+            ? { ...p, caption: cleanedCaption, location, sticker }
+            : p
+        ),
+      };
+      syncWidgetForSpace({ ...state, photosBySpace });
+      return { photosBySpace };
+    });
+    get().showToast('Detail PAP diperbarui');
+  },
+
   deletePap: async (photo) => {
     await photoRepository.deletePhoto(photo);
     const storageBytes = await calculateLocalPhotosStorageBytes();
+    const todayKey = getTodayDateKey();
+
     set((state) => {
       const nextList = (state.photosBySpace[photo.spaceId] ?? []).filter(
         (p) => p.id !== photo.id
       );
       const photosBySpace = { ...state.photosBySpace, [photo.spaceId]: nextList };
-      syncWidgetForSpace({ ...state, photosBySpace });
+      const space = state.spaces.find((s) => s.id === photo.spaceId);
+      let spaces = state.spaces;
+
+      if (space) {
+        const nextStreak = computeNextStreakAfterDelete(
+          space.streakDays,
+          nextList.map((p) => p.dateKey),
+          photo.dateKey,
+          todayKey
+        );
+        if (nextStreak !== space.streakDays) {
+          spaceRepository.updateStreak(space.id, nextStreak);
+          spaces = state.spaces.map((s) =>
+            s.id === space.id ? { ...s, streakDays: nextStreak } : s
+          );
+        }
+      }
+
+      syncWidgetForSpace({ ...state, spaces, photosBySpace });
       return {
+        spaces,
         photosBySpace,
         storageBytes,
         photoStackTarget: null,
@@ -538,11 +774,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   addComment: (photoId, text) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    const { activeSpaceId } = get();
+    const { activeSpaceId, localUserName } = get();
     const comment = photoRepository.addComment({
       photoId,
       authorId: 'local-user',
-      authorName: 'Kamu',
+      authorName: localUserName || 'Kamu',
       text: trimmed,
     });
     set((state) => ({
@@ -553,6 +789,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       },
     }));
+  },
+
+  deleteComment: (photoId, commentId) => {
+    const { activeSpaceId } = get();
+    photoRepository.deleteComment(commentId);
+    set((state) => ({
+      photosBySpace: {
+        ...state.photosBySpace,
+        [activeSpaceId]: (state.photosBySpace[activeSpaceId] ?? []).map((p) =>
+          p.id === photoId
+            ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) }
+            : p
+        ),
+      },
+    }));
+    get().showToast('Komentar dihapus');
   },
 
   addImportantDate: async ({ title, dateIso, category }) => {
@@ -645,6 +897,107 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     }));
     get().showToast('Tanggal penting dihapus');
+  },
+
+  updateImportantDate: async ({ dateId, title, dateIso, category }) => {
+    const { activeSpaceId, datesBySpace, spaces } = get();
+    const space = spaces.find((s) => s.id === activeSpaceId);
+    const target = (datesBySpace[activeSpaceId] ?? []).find((d) => d.id === dateId);
+    if (!space || !target) return;
+
+    await cancelScheduledReminder(target.notificationId);
+    let nextNotificationId: string | null = null;
+    if (target.reminderEnabled) {
+      nextNotificationId = await scheduleDateReminderH1({
+        dateId: target.id,
+        title: title.trim(),
+        dateIso,
+        spaceName: space.name,
+      });
+    }
+
+    dateRepository.updateDate(dateId, {
+      title,
+      dateIso,
+      category,
+      notificationId: nextNotificationId,
+    });
+
+    set((state) => {
+      const nextDates = (state.datesBySpace[activeSpaceId] ?? []).map((d) =>
+        d.id === dateId
+          ? {
+              ...d,
+              title: title.trim(),
+              dateIso,
+              category,
+              notificationId: nextNotificationId,
+            }
+          : d
+      );
+      const datesBySpaceNext = { ...state.datesBySpace, [activeSpaceId]: nextDates };
+      syncWidgetForSpace({ ...state, datesBySpace: datesBySpaceNext });
+      return {
+        datesBySpace: datesBySpaceNext,
+        addDateOpen: false,
+        editingDate: null,
+      };
+    });
+    get().showToast('Tanggal penting diperbarui');
+  },
+
+  toggleStreakReminder: async () => {
+    const current = get().streakReminderEnabled;
+    const savedNotifId = spaceRepository.getPreference('streakReminderNotificationId');
+
+    if (current) {
+      await cancelScheduledReminder(savedNotifId);
+      spaceRepository.setPreference('streakReminderEnabled', 'false');
+      spaceRepository.setPreference('streakReminderNotificationId', '');
+      set({ streakReminderEnabled: false });
+      get().showToast('Pengingat streak harian dimatikan');
+    } else {
+      const notifId = await scheduleDailyStreakReminder(20, 0);
+      if (!notifId) {
+        get().showToast('Izin notifikasi diperlukan untuk pengingat harian');
+        return;
+      }
+      spaceRepository.setPreference('streakReminderEnabled', 'true');
+      spaceRepository.setPreference('streakReminderNotificationId', notifId);
+      set({ streakReminderEnabled: true });
+      get().showToast('Pengingat streak harian aktif setiap pukul 20:00');
+    }
+  },
+
+  exportBackup: async () => {
+    try {
+      const res = await exportLocalBackupFile();
+      if (!res.ok) {
+        get().showToast(res.reason ?? 'Gagal mengekspor cadangan lokal');
+      } else {
+        get().showToast('Cadangan lokal siap disimpan');
+      }
+    } catch {
+      get().showToast('Gagal membuat file cadangan lokal');
+    }
+  },
+
+  importBackup: async () => {
+    try {
+      const res = await importLocalBackupFile();
+      if (!res.ok) {
+        if (res.reason !== 'canceled') {
+          get().showToast(res.reason ?? 'Gagal memulihkan cadangan');
+        }
+        return;
+      }
+      await get().bootstrap();
+      get().showToast(
+        `Berhasil pulihkan ${res.restoredSpaces ?? 0} Space & ${res.restoredPhotos ?? 0} foto`
+      );
+    } catch {
+      get().showToast('Gagal membaca file cadangan lokal');
+    }
   },
 
   jumpToMapPhoto: (photoId) =>

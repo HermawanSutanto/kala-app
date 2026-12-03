@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronLeft, ChevronRight, Flame } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, ChevronRight, Flame, X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { CalendarCell } from '@/features/calendar/CalendarCell';
@@ -35,6 +35,8 @@ export default function CalendarScreen() {
   const lastAddedDateKey = useAppStore((s) => s.lastAddedDateKey);
 
   const shiftCalendarMonth = useAppStore((s) => s.shiftCalendarMonth);
+  const jumpToTodayMonth = useAppStore((s) => s.jumpToTodayMonth);
+  const dismissOnThisDay = useAppStore((s) => s.dismissOnThisDay);
   const setSpaceSwitcherOpen = useAppStore((s) => s.setSpaceSwitcherOpen);
   const setOnThisDayOpen = useAppStore((s) => s.setOnThisDayOpen);
   const openComposer = useAppStore((s) => s.openComposer);
@@ -42,7 +44,10 @@ export default function CalendarScreen() {
   const showToast = useAppStore((s) => s.showToast);
   const triggerConfetti = useAppStore((s) => s.triggerConfetti);
 
-  const todayKey = getTodayDateKey();
+  const todayDate = new Date();
+  const todayKey = getTodayDateKey(todayDate);
+  const isViewingCurrentMonth =
+    calYear === todayDate.getFullYear() && calMonth === todayDate.getMonth() + 1;
   const monthPrefix = getMonthPrefix(calYear, calMonth);
   const gridSlots = useMemo(() => buildMonthGrid(calYear, calMonth), [calYear, calMonth]);
 
@@ -72,8 +77,10 @@ export default function CalendarScreen() {
       openPhotoStack(dateKey, 0);
     } else if (isToday) {
       openComposer();
+    } else if (dateKey < todayKey) {
+      openComposer('', dateKey);
     } else {
-      showToast(`Belum ada PAP pada ${dateKey.slice(8)}/${dateKey.slice(5, 7)}`);
+      showToast('Belum bisa mengisi PAP untuk tanggal mendatang');
     }
   };
 
@@ -182,6 +189,15 @@ export default function CalendarScreen() {
               </Text>
             </View>
             <ChevronRight size={16} color={colors.tertiary} />
+            <Pressable
+              onPress={dismissOnThisDay}
+              hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup kenangan On This Day"
+              style={styles.otdCloseBtn}
+            >
+              <X size={14} color={colors.tertiary} />
+            </Pressable>
           </GlassSurface>
         </Pressable>
       ) : null}
@@ -198,6 +214,18 @@ export default function CalendarScreen() {
             </Text>
           </View>
           <View style={styles.calNav}>
+            {!isViewingCurrentMonth ? (
+              <Pressable
+                onPress={jumpToTodayMonth}
+                accessibilityRole="button"
+                accessibilityLabel="Kembali ke bulan ini"
+                style={[styles.todayPillBtn, { backgroundColor: spaceTheme.tint }]}
+              >
+                <Text style={[styles.todayPillText, { color: spaceTheme.tintInk, fontFamily: fonts.bold }]}>
+                  Hari Ini
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => shiftCalendarMonth(-1)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
@@ -366,6 +394,9 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     marginTop: 1,
   },
+  otdCloseBtn: {
+    padding: 4,
+  },
   calCard: {
     borderRadius: 26,
     paddingHorizontal: 12,
@@ -389,7 +420,16 @@ const styles = StyleSheet.create({
   },
   calNav: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
+  },
+  todayPillBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  todayPillText: {
+    fontSize: 11,
   },
   calNavBtn: {
     width: 32,

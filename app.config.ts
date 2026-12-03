@@ -11,6 +11,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'automatic',
   android: {
     package: 'com.kala.memo',
+    softwareKeyboardLayoutMode: 'resize',
     adaptiveIcon: {
       backgroundColor: '#FCECE9',
       foregroundImage: './assets/android-icon-foreground.png',
@@ -66,6 +67,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         savePhotosPermission: 'Kala membutuhkan izin untuk menyimpan poster kolase ke galeri.',
       },
     ],
+    './plugins/withKalaAndroidWidget',
   ],
   experiments: {
     typedRoutes: true,

@@ -13,6 +13,7 @@ import { Calendar, Camera, LayoutGrid, Sparkles, Users } from 'lucide-react-nati
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { triggerHaptic } from '@/utils/haptics.utils';
 import type { AppTabKey } from '@/types/domain.types';
 
 interface TabItemSpec {
@@ -40,7 +41,7 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
   const openComposer = useAppStore((s) => s.openComposer);
   const { colors, spaceTheme, darkMode, fonts } = useAppTheme();
 
-  const [capsuleWidth, setCapsuleWidth] = useState(260);
+  const [expandedInnerWidth, setExpandedInnerWidth] = useState(252);
   const activeIndex = Math.max(
     0,
     TAB_ITEMS.findIndex((t) => t.key === activeTab)
@@ -49,7 +50,7 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
   const lensTranslate = useSharedValue(0);
   const capsuleProgress = useSharedValue(tabMinimized ? 1 : 0);
 
-  const tabSlotWidth = Math.max(40, (capsuleWidth - 8) / TAB_ITEMS.length);
+  const tabSlotWidth = Math.max(40, expandedInnerWidth / TAB_ITEMS.length);
 
   useEffect(() => {
     lensTranslate.value = withSpring(activeIndex * tabSlotWidth, {
@@ -68,10 +69,10 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
     opacity: capsuleProgress.value > 0.4 ? 0 : 1,
   }));
 
-  const handleCapsuleLayout = (e: LayoutChangeEvent) => {
+  const handleCapsuleInnerLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
-    if (w > 0 && Math.abs(w - capsuleWidth) > 2) {
-      setCapsuleWidth(w);
+    if (!tabMinimized && w > 140 && Math.abs(w - expandedInnerWidth) > 2) {
+      setExpandedInnerWidth(w);
     }
   };
 
@@ -113,7 +114,7 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
             tabMinimized ? styles.capsuleMinimized : styles.capsuleExpanded,
           ]}
         >
-          <View style={styles.capsuleInner} onLayout={handleCapsuleLayout}>
+          <View style={styles.capsuleInner} onLayout={handleCapsuleInnerLayout}>
             {!tabMinimized ? (
               <Animated.View
                 style={[
@@ -137,6 +138,7 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
                 <Pressable
                   key={item.key}
                   onPress={() => {
+                    triggerHaptic('selection');
                     if (tabMinimized) {
                       setTabMinimized(false);
                       return;
@@ -175,7 +177,10 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
 
         {/* Detached Circular Trailing PAP Orb */}
         <Pressable
-          onPress={() => openComposer()}
+          onPress={() => {
+            triggerHaptic('light');
+            openComposer();
+          }}
           accessibilityRole="button"
           accessibilityLabel="Kirim Daily PAP"
           style={({ pressed }) => [

@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { resolvePhotoUri } from '@/services/fileStorage.service';
@@ -47,6 +48,12 @@ export async function syncLocalWidgetSnapshot(params: {
 
   try {
     await FileSystem.writeAsStringAsync(WIDGET_SNAPSHOT_PATH, JSON.stringify(snapshot));
+    if (Platform.OS === 'android') {
+      const widgetMod = NativeModules.KalaWidget as
+        | { refreshAllWidgets?: () => void }
+        | undefined;
+      widgetMod?.refreshAllWidgets?.();
+    }
   } catch {
     // Non-fatal if snapshot write fails
   }

@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 
 import { parseIsoDate } from '@/utils/date.utils';
 
@@ -18,7 +19,7 @@ export async function ensureNotificationChannel(): Promise<void> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL_ID, {
       name: 'Pengingat Tanggal Penting',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: AndroidImportance.DEFAULT,
       vibrationPattern: [0, 200, 120, 200],
       lightColor: '#C85A4B',
     });
@@ -88,5 +89,31 @@ export async function cancelScheduledReminder(notificationId: string | null | un
     await Notifications.cancelScheduledNotificationAsync(notificationId);
   } catch {
     // Ignore cancellation errors if notification already fired
+  }
+}
+
+export async function scheduleDailyStreakReminder(
+  hour: number = 20,
+  minute: number = 0
+): Promise<string | null> {
+  try {
+    const granted = await requestLocalNotificationPermission();
+    if (!granted) return null;
+
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Jangan lupa Daily PAP hari ini!',
+        body: 'Jaga streak harianmu di Kala sebelum hari berganti.',
+        data: { kind: 'daily_streak' },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour,
+        minute,
+        channelId: REMINDER_CHANNEL_ID,
+      },
+    });
+  } catch {
+    return null;
   }
 }

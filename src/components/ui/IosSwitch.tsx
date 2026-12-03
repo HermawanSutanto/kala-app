@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useAppTheme } from '@/theme/useAppTheme';
+import { triggerHaptic } from '@/utils/haptics.utils';
 
 interface IosSwitchProps {
   value: boolean;
@@ -37,7 +38,10 @@ export function IosSwitch({ value, onValueChange, accessibilityLabel }: IosSwitc
 
   return (
     <Pressable
-      onPress={onValueChange}
+      onPress={() => {
+        triggerHaptic('selection');
+        onValueChange();
+      }}
       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
       accessibilityRole="switch"
       accessibilityLabel={accessibilityLabel}

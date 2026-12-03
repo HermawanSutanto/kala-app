@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pencil } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { IosSwitch } from '@/components/ui/IosSwitch';
@@ -111,13 +112,25 @@ export default function DatesScreen() {
             </View>
           </View>
 
-          <IosSwitch
-            value={d.reminderEnabled}
-            onValueChange={() => {
-              void toggleDateReminder(d.id);
-            }}
-            accessibilityLabel={`Pengingat ${d.title}`}
-          />
+          <View style={styles.cardRight}>
+            {!d.autoBirthday ? (
+              <Pressable
+                onPress={() => setAddDateOpen(true, d)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 6 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Ubah ${d.title}`}
+              >
+                <Pencil size={14} color={colors.tertiary} />
+              </Pressable>
+            ) : null}
+            <IosSwitch
+              value={d.reminderEnabled}
+              onValueChange={() => {
+                void toggleDateReminder(d.id);
+              }}
+              accessibilityLabel={`Pengingat ${d.title}`}
+            />
+          </View>
         </GlassSurface>
       </Pressable>
     );
@@ -248,6 +261,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 11,
     flex: 1,
+  },
+  cardRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   countdownBox: {
     width: 50,

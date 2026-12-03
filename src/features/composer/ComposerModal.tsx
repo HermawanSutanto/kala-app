@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -26,24 +26,48 @@ import {
   SAMPLE_PHOTO_ASSETS,
   SPECIAL_STICKERS,
 } from '@/utils/constants';
+import { formatIndonesianDate } from '@/utils/date.utils';
 import { createPapSchema } from '@/utils/validation.schemas';
 import type { PhotoLocation } from '@/types/domain.types';
 
 export function ComposerModal() {
   const visible = useAppStore((s) => s.composerOpen);
   const prefillPrompt = useAppStore((s) => s.composerPrefillPrompt);
+  const composerDateKey = useAppStore((s) => s.composerDateKey);
+  const activeSpaceId = useAppStore((s) => s.activeSpaceId);
+
+  if (!visible) return null;
+
+  return (
+    <ComposerModalContent
+      key={`${activeSpaceId}-${composerDateKey ?? 'today'}-${prefillPrompt ?? ''}`}
+      initialSpaceId={activeSpaceId}
+      prefillPrompt={prefillPrompt}
+      composerDateKey={composerDateKey}
+    />
+  );
+}
+
+function ComposerModalContent({
+  initialSpaceId,
+  prefillPrompt,
+  composerDateKey,
+}: {
+  initialSpaceId: string;
+  prefillPrompt: string | null;
+  composerDateKey: string | null;
+}) {
   const closeComposer = useAppStore((s) => s.closeComposer);
   const spaces = useAppStore((s) => s.spaces);
-  const activeSpaceId = useAppStore((s) => s.activeSpaceId);
   const submitPap = useAppStore((s) => s.submitPap);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [targetSpaceId, setTargetSpaceId] = useState(activeSpaceId);
+  const [targetSpaceId, setTargetSpaceId] = useState(initialSpaceId);
   const [pickedUri, setPickedUri] = useState<string | null>(null);
   const [sampleKey, setSampleKey] = useState<
     'coffee' | 'sunset' | 'dinner' | 'lunch' | 'campus' | 'concert'
   >('coffee');
-  const [caption, setCaption] = useState('');
+  const [caption, setCaption] = useState(prefillPrompt ? `Jawab prompt: ${prefillPrompt}` : '');
   const [selectedLocation, setSelectedLocation] = useState<PhotoLocation | null>(
     JAKARTA_PLACES[1] ?? null
   );
@@ -51,17 +75,7 @@ export function ComposerModal() {
   const [sticker, setSticker] = useState<string>('✨');
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
-
-  useEffect(() => {
-    if (visible) {
-      setTargetSpaceId(activeSpaceId);
-      setPickedUri(null);
-      setCaption(prefillPrompt ? `Jawab prompt: ${prefillPrompt}` : '');
-      setSpecial(false);
-      setSticker('✨');
-      setSubmitting(false);
-    }
-  }, [visible, activeSpaceId, prefillPrompt]);
+  const visible = true;
 
   const targetSpace = spaces.find((s) => s.id === targetSpaceId) ?? spaces[0];
   const targetTheme = getSpaceThemePreset(targetSpace?.themeId ?? 'terracotta');
@@ -174,6 +188,7 @@ export function ComposerModal() {
         location: selectedLocation,
         special: parsed.data.special,
         sticker,
+        targetDateKey: composerDateKey,
       });
     } finally {
       setSubmitting(false);
@@ -185,7 +200,11 @@ export function ComposerModal() {
       visible={visible}
       onClose={closeComposer}
       title="Kirim Daily PAP"
-      subtitle="Simpan foto harian ke penyimpanan lokal perangkat"
+      subtitle={
+        composerDateKey
+          ? `Mengisi kenangan untuk ${formatIndonesianDate(composerDateKey)}`
+          : 'Simpan foto harian ke penyimpanan lokal perangkat'
+      }
     >
       {/* Anti-Salah Kirim Full-Color Space Banner */}
       <View style={[styles.antiWrongBanner, { backgroundColor: targetTheme.accent }]}>

@@ -150,6 +150,39 @@ export const spaceRepository = {
     ]);
   },
 
+  renameSpace(spaceId: string, name: string): void {
+    const db = getDatabase();
+    db.runSync('UPDATE spaces SET name = ?, updated_at = ? WHERE id = ?;', [
+      name.trim(),
+      new Date().toISOString(),
+      spaceId,
+    ]);
+  },
+
+  deleteSpace(spaceId: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM spaces WHERE id = ?;', [spaceId]);
+  },
+
+  getLocalUserName(): string {
+    const saved = this.getPreference('localUserName');
+    return saved && saved.trim().length > 0 ? saved.trim() : 'Kamu';
+  },
+
+  setLocalUserName(name: string): void {
+    this.setPreference('localUserName', name.trim() || 'Kamu');
+  },
+
+  clearAllData(): void {
+    const db = getDatabase();
+    db.execSync(`
+      DELETE FROM photo_comments;
+      DELETE FROM important_dates;
+      DELETE FROM pap_photos;
+      DELETE FROM spaces;
+    `);
+  },
+
   getPreference(key: string): string | null {
     const db = getDatabase();
     const row = db.getFirstSync<{ value: string }>(

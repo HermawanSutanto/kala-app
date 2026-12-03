@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -18,18 +18,48 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { MapPin, Trash2 } from 'lucide-react-native';
+import { MapPin, Pencil, Trash2, X } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
+import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
-import { MAX_COMMENT_LENGTH, REACTION_EMOJIS } from '@/utils/constants';
+import {
+  JAKARTA_PLACES,
+  MAX_CAPTION_LENGTH,
+  MAX_COMMENT_LENGTH,
+  REACTION_EMOJIS,
+  SPECIAL_STICKERS,
+} from '@/utils/constants';
 import { formatIndonesianDate } from '@/utils/date.utils';
+import { triggerHaptic } from '@/utils/haptics.utils';
 import { createCommentSchema } from '@/utils/validation.schemas';
+import type { PhotoLocation } from '@/types/domain.types';
 
 export function PhotoStackModal() {
+  const target = useAppStore((s) => s.photoStackTarget);
+  const activeSpaceId = useAppStore((s) => s.activeSpaceId);
+
+  if (!target) return null;
+
+  return (
+    <PhotoStackModalContent
+      key={`${activeSpaceId}-${target.dateKey}-${target.initialIndex}`}
+      dateKey={target.dateKey}
+      initialIndex={target.initialIndex}
+    />
+  );
+}
+
+function PhotoStackModalContent({
+  dateKey,
+  initialIndex,
+}: {
+  dateKey: string;
+  initialIndex: number;
+}) {
   const target = useAppStore((s) => s.photoStackTarget);
   const closePhotoStack = useAppStore((s) => s.closePhotoStack);
   const activeSpace = useAppStore(
@@ -39,57 +69,60 @@ export function PhotoStackModal() {
   const toggleSpecial = useAppStore((s) => s.toggleSpecial);
   const toggleReaction = useAppStore((s) => s.toggleReaction);
   const addComment = useAppStore((s) => s.addComment);
+  const deleteComment = useAppStore((s) => s.deleteComment);
+  const updatePapDetails = useAppStore((s) => s.updatePapDetails);
   const deletePap = useAppStore((s) => s.deletePap);
   const jumpToMapPhoto = useAppStore((s) => s.jumpToMapPhoto);
   const showToast = useAppStore((s) => s.showToast);
   const { colors, spaceTheme, fonts } = useAppTheme();
 
   const dayPhotos = useMemo(() => {
-    if (!target) return [];
     return photos
-      .filter((p) => p.dateKey === target.dateKey)
+      .filter((p) => p.dateKey === dateKey)
       .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt));
-  }, [photos, target]);
+  }, [photos, dateKey]);
 
-  const [currentIdx, setCurrentIdx] = useState(0);
+  const initialClamped = Math.max(0, Math.min(initialIndex, Math.max(0, dayPhotos.length - 1)));
+  const [currentIdx, setCurrentIdx] = useState(initialClamped);
   const [commentText, setCommentText] = useState('');
+  const [editingPap, setEditingPap] = useState(false);
+  const [editCaption, setEditCaption] = useState('');
+  const [editLocation, setEditLocation] = useState<PhotoLocation | null>(null);
+  const [editSticker, setEditSticker] = useState<string | null>(null);
 
   const translateX = useSharedValue(0);
-
-  useEffect(() => {
-    if (target) {
-      const clamped = Math.max(0, Math.min(target.initialIndex, Math.max(0, dayPhotos.length - 1)));
-      setCurrentIdx(clamped);
-      setCommentText('');
-      translateX.value = 0;
-    }
-  }, [target, dayPhotos.length, translateX]);
 
   const safeIdx = Math.max(0, Math.min(currentIdx, Math.max(0, dayPhotos.length - 1)));
   const photo = dayPhotos[safeIdx] ?? null;
 
   const advance = (dir: 1 | -1) => {
     if (dayPhotos.length <= 1) return;
-    setCurrentIdx((prev) => (dir > 0 ? (prev + 1) % dayPhotos.length : (prev - 1 + dayPhotos.length) % dayPhotos.length));
-    translateX.value = 0;
+    triggerHaptic('light');
+    setEditingPap(false);
+    setCurrentIdx((prev) =>
+      dir > 0 ? (prev + 1) % dayPhotos.length : (prev - 1 + dayPhotos.length) % dayPhotos.length
+    );
+    translateX.set(0);
   };
 
   const panGesture = Gesture.Pan()
-    .enabled(dayPhotos.length > 1)
+    .enabled(dayPhotos.length > 1 && !editingPap)
     .activeOffsetX([-12, 12])
     .onUpdate((e) => {
-      translateX.value = e.translationX;
+      translateX.set(e.translationX);
     })
     .onEnd((e) => {
       if (Math.abs(e.translationX) > 65) {
         const dir: 1 | -1 = e.translationX < 0 ? 1 : -1;
-        translateX.value = withTiming(dir > 0 ? -360 : 360, { duration: 160 }, (done) => {
-          if (done) {
-            runOnJS(advance)(dir);
-          }
-        });
+        translateX.set(
+          withTiming(dir > 0 ? -360 : 360, { duration: 160 }, (done) => {
+            if (done) {
+              runOnJS(advance)(dir);
+            }
+          })
+        );
       } else {
-        translateX.value = withSpring(0, { damping: 16, stiffness: 200 });
+        translateX.set(withSpring(0, { damping: 16, stiffness: 200 }));
       }
     });
 
@@ -101,6 +134,24 @@ export function PhotoStackModal() {
   }));
 
   if (!target || !photo || !activeSpace) return null;
+
+  const startEditingPap = () => {
+    setEditCaption(photo.caption);
+    setEditLocation(photo.location);
+    setEditSticker(photo.sticker ?? (photo.special ? '✨' : null));
+    setEditingPap(true);
+  };
+
+  const handleSaveEdit = () => {
+    updatePapDetails({
+      photoId: photo.id,
+      caption: editCaption,
+      location: editLocation,
+      sticker: photo.special ? editSticker || '✨' : null,
+    });
+    setEditingPap(false);
+    triggerHaptic('success');
+  };
 
   const handleSubmitComment = () => {
     const parsed = createCommentSchema.safeParse({ text: commentText });
@@ -139,23 +190,134 @@ export function PhotoStackModal() {
             label={photo.special ? 'Momen Spesial' : 'Tandai Spesial'}
             active={photo.special}
             compact
-            onPress={() => toggleSpecial(photo.id)}
+            onPress={() => {
+              triggerHaptic('medium');
+              toggleSpecial(photo.id);
+            }}
           />
+          <Pressable
+            onPress={() => (editingPap ? setEditingPap(false) : startEditingPap())}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Edit detail PAP"
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: editingPap ? spaceTheme.tint : colors.glassSurface,
+                borderColor: editingPap ? spaceTheme.accent : colors.glassBorder,
+              },
+            ]}
+          >
+            <Pencil size={14} color={editingPap ? spaceTheme.accent : colors.secondary} />
+          </Pressable>
           <Pressable
             onPress={handleDelete}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="Hapus PAP"
             style={[
-              styles.trashBtn,
+              styles.iconBtn,
               { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
             ]}
           >
-            <Trash2 size={15} color={colors.secondary} />
+            <Trash2 size={14} color={colors.secondary} />
           </Pressable>
         </View>
       }
     >
+      {/* Inline Edit PAP Panel */}
+      {editingPap ? (
+        <GlassSurface variant="card" style={styles.editPanel}>
+          <Text style={[styles.editLabel, { color: colors.secondary, fontFamily: fonts.bold }]}>
+            Edit Catatan, Lokasi & Stiker
+          </Text>
+          <TextInput
+            value={editCaption}
+            onChangeText={setEditCaption}
+            maxLength={MAX_CAPTION_LENGTH}
+            placeholder="Tulis catatan singkat..."
+            placeholderTextColor={colors.tertiary}
+            style={[
+              styles.editInput,
+              {
+                backgroundColor: colors.inputBg,
+                borderColor: colors.glassBorder,
+                color: colors.ink,
+                fontFamily: fonts.medium,
+              },
+            ]}
+          />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.editRow}
+          >
+            <FilterChip
+              label="Tanpa lokasi"
+              active={editLocation === null}
+              compact
+              onPress={() => setEditLocation(null)}
+            />
+            {JAKARTA_PLACES.map((pl) => (
+              <FilterChip
+                key={pl.id}
+                label={pl.shortName}
+                active={editLocation?.id === pl.id}
+                compact
+                onPress={() => setEditLocation(pl)}
+              />
+            ))}
+          </ScrollView>
+
+          {photo.special ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.editRow}
+            >
+              {SPECIAL_STICKERS.map((st) => {
+                const active = (editSticker || '✨') === st;
+                return (
+                  <Pressable
+                    key={st}
+                    onPress={() => setEditSticker(st)}
+                    style={[
+                      styles.stickerBtn,
+                      {
+                        backgroundColor: active ? spaceTheme.tint : colors.pillMutedBg,
+                        borderColor: active ? spaceTheme.accent : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text style={styles.stickerChar}>{st}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          <View style={styles.editActions}>
+            <Pressable
+              onPress={() => setEditingPap(false)}
+              style={[
+                styles.editCancelBtn,
+                { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+              ]}
+            >
+              <Text style={[styles.editCancelText, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Batal
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={handleSaveEdit}
+              style={[styles.editSaveBtn, { backgroundColor: spaceTheme.accent }]}
+            >
+              <Text style={[styles.editSaveText, { fontFamily: fonts.bold }]}>Simpan Detail</Text>
+            </Pressable>
+          </View>
+        </GlassSurface>
+      ) : null}
+
       {/* Layered Stack Stage */}
       <View style={styles.stackStage}>
         {dayPhotos.length > 2 ? (
@@ -240,7 +402,10 @@ export function PhotoStackModal() {
           return (
             <Pressable
               key={em}
-              onPress={() => toggleReaction(photo.id, em)}
+              onPress={() => {
+                triggerHaptic('light');
+                toggleReaction(photo.id, em);
+              }}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               style={({ pressed }) => [
@@ -285,6 +450,14 @@ export function PhotoStackModal() {
                 <Text style={{ fontFamily: fonts.bold }}>{c.authorName} </Text>
                 {c.text}
               </Text>
+              <Pressable
+                onPress={() => deleteComment(photo.id, c.id)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Hapus komentar"
+              >
+                <X size={13} color={colors.tertiary} />
+              </Pressable>
             </View>
           ))
         )}
@@ -324,18 +497,75 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
-  trashBtn: {
-    width: 32,
-    height: 32,
+  iconBtn: {
+    width: 30,
+    height: 30,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  editPanel: {
+    padding: 12,
+    marginBottom: 12,
+  },
+  editLabel: {
+    fontSize: 12,
+    marginBottom: 8,
+  },
+  editInput: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  editRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingBottom: 8,
+  },
+  stickerBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickerChar: {
+    fontSize: 15,
+  },
+  editActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 2,
+  },
+  editCancelBtn: {
+    flex: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  editCancelText: {
+    fontSize: 12.5,
+  },
+  editSaveBtn: {
+    flex: 1,
+    borderRadius: 999,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  editSaveText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+  },
   stackStage: {
-    height: 325,
+    height: 320,
     position: 'relative',
     marginBottom: 12,
   },
@@ -452,12 +682,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   commentItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
     borderRadius: 12,
     paddingHorizontal: 11,
     paddingVertical: 7,
     marginBottom: 5,
   },
   commentText: {
+    flex: 1,
     fontSize: 12.5,
     lineHeight: 17,
   },

@@ -10,19 +10,19 @@ import { useAppTheme } from '@/theme/useAppTheme';
 export function GlassToast() {
   const toastMessage = useAppStore((s) => s.toastMessage);
   const toastNonce = useAppStore((s) => s.toastNonce);
-  const [visible, setVisible] = useState(false);
+  const [dismissedNonce, setDismissedNonce] = useState(0);
   const insets = useSafeAreaInsets();
   const { colors, fonts } = useAppTheme();
 
   useEffect(() => {
     if (!toastMessage || toastNonce === 0) return;
-    setVisible(true);
     const timer = setTimeout(() => {
-      setVisible(false);
+      setDismissedNonce(toastNonce);
     }, 2400);
     return () => clearTimeout(timer);
   }, [toastMessage, toastNonce]);
 
+  const visible = Boolean(toastMessage) && toastNonce > 0 && dismissedNonce !== toastNonce;
   if (!visible || !toastMessage) return null;
 
   return (

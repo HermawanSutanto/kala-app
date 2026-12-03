@@ -131,7 +131,7 @@ export async function seedInitialDataIfEmpty(): Promise<void> {
     sticker?: string | null;
     reactions: Record<ReactionEmoji, number>;
     myReacts: ReactionEmoji[];
-    comments: Array<{ authorName: string; text: string }>;
+    comments: { authorName: string; text: string }[];
   }
 
   const pickRecentDay = (preferred: number) => {
@@ -395,14 +395,14 @@ export async function seedInitialDataIfEmpty(): Promise<void> {
     photoRepository.insertPhoto(photo);
   }
 
-  const seedDates: Array<{
+  const seedDates: {
     spaceId: string;
     title: string;
     dateIso: string;
     category: DateCategory;
     reminderEnabled: boolean;
     autoBirthday: boolean;
-  }> = [
+  }[] = [
     {
       spaceId: coupleSpaceId,
       title: 'Anniversary ke-2',

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
@@ -45,83 +46,85 @@ export function GlassModalSheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <Pressable
-          style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Tutup panel"
-        />
-        <View
-          style={[
-            styles.sheetContainer,
-            { paddingBottom: Math.max(insets.bottom, 12) + 6 },
-          ]}
-          pointerEvents="box-none"
+      <GestureHandlerRootView style={styles.root}>
+        <KeyboardAvoidingView
+          style={styles.root}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <GlassSurface variant="sheet" style={styles.sheet}>
-            <View style={[styles.handle, { backgroundColor: colors.tertiary }]} />
-            {title || headerRight ? (
-              <View style={styles.header}>
-                <View style={styles.titleBlock}>
-                  {title ? (
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.title, { color: colors.ink, fontFamily: fonts.bold }]}
-                    >
-                      {title}
-                    </Text>
-                  ) : null}
-                  {subtitle ? (
-                    <Text
-                      numberOfLines={1}
+          <Pressable
+            style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Tutup panel"
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: Math.max(insets.bottom, 12) + 6 },
+            ]}
+            pointerEvents="box-none"
+          >
+            <GlassSurface variant="sheet" style={styles.sheet}>
+              <View style={[styles.handle, { backgroundColor: colors.tertiary }]} />
+              {title || headerRight ? (
+                <View style={styles.header}>
+                  <View style={styles.titleBlock}>
+                    {title ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.title, { color: colors.ink, fontFamily: fonts.bold }]}
+                      >
+                        {title}
+                      </Text>
+                    ) : null}
+                    {subtitle ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.subtitle,
+                          { color: colors.secondary, fontFamily: fonts.medium },
+                        ]}
+                      >
+                        {subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.headerActions}>
+                    {headerRight}
+                    <Pressable
+                      onPress={onClose}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Tutup"
                       style={[
-                        styles.subtitle,
-                        { color: colors.secondary, fontFamily: fonts.medium },
+                        styles.closeBtn,
+                        {
+                          backgroundColor: colors.glassSurface,
+                          borderColor: colors.glassBorder,
+                        },
                       ]}
                     >
-                      {subtitle}
-                    </Text>
-                  ) : null}
+                      <X size={16} color={colors.secondary} strokeWidth={2.2} />
+                    </Pressable>
+                  </View>
                 </View>
-                <View style={styles.headerActions}>
-                  {headerRight}
-                  <Pressable
-                    onPress={onClose}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Tutup"
-                    style={[
-                      styles.closeBtn,
-                      {
-                        backgroundColor: colors.glassSurface,
-                        borderColor: colors.glassBorder,
-                      },
-                    ]}
-                  >
-                    <X size={16} color={colors.secondary} strokeWidth={2.2} />
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
+              ) : null}
 
-            {scrollable ? (
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.scrollContent}
-              >
-                {children}
-              </ScrollView>
-            ) : (
-              <View style={styles.staticContent}>{children}</View>
-            )}
-          </GlassSurface>
-        </View>
-      </KeyboardAvoidingView>
+              {scrollable ? (
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.scrollContent}
+                >
+                  {children}
+                </ScrollView>
+              ) : (
+                <View style={styles.staticContent}>{children}</View>
+              )}
+            </GlassSurface>
+          </View>
+        </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

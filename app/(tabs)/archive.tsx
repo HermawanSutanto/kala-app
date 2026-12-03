@@ -15,6 +15,7 @@ import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { SAMPLE_PHOTO_ASSETS } from '@/utils/constants';
+import { filterArchivePhotos } from '@/utils/archive.utils';
 import { formatDayMonthShort, formatMonthYearShort } from '@/utils/date.utils';
 import type { PapPhoto } from '@/types/domain.types';
 
@@ -62,22 +63,12 @@ export default function ArchiveScreen() {
   }, [photos]);
 
   const filteredPhotos = useMemo(() => {
-    return photos
-      .filter((p) => {
-        if (archiveMonthFilter !== 'all' && !p.dateKey.startsWith(archiveMonthFilter)) {
-          return false;
-        }
-        if (archiveSpecialOnly && !p.special) return false;
-        if (
-          activeSpace?.type === 'circle' &&
-          archiveSenderFilter !== 'all' &&
-          p.senderName !== archiveSenderFilter
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    return filterArchivePhotos(photos, {
+      spaceType: activeSpace?.type ?? 'couple',
+      monthFilter: archiveMonthFilter,
+      specialOnly: archiveSpecialOnly,
+      senderFilter: archiveSenderFilter,
+    });
   }, [photos, archiveMonthFilter, archiveSpecialOnly, archiveSenderFilter, activeSpace?.type]);
 
   const photosWithLocation = useMemo(
