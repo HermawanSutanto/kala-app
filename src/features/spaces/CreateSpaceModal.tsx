@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppStore } from '@/store/useAppStore';
 import { THEME_PRESETS, getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -49,7 +50,8 @@ export function CreateSpaceModal() {
       <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
         Nama Space
       </Text>
-      <TextInput
+      <KalaTextInput
+        previewLabel="Nama Space"
         value={name}
         onChangeText={setName}
         maxLength={MAX_SPACE_NAME_LENGTH}

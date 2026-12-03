@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,6 +8,7 @@ import { BarChart3, ChevronRight, LayoutGrid, MapPin, Play, Search, X } from 'lu
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { PhotoMapView } from '@/features/photo-map/PhotoMapView';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
@@ -204,7 +205,8 @@ export default function ArchiveScreen() {
 
       <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.glassBorder }]}>
         <Search size={14} color={colors.tertiary} />
-        <TextInput
+        <KalaTextInput
+          previewLabel="Cari Arsip"
           value={archiveSearchQuery}
           onChangeText={setArchiveSearchQuery}
           placeholder="Cari caption, lokasi, atau komentar..."
@@ -373,13 +375,20 @@ export default function ArchiveScreen() {
                     : null,
                 ]}
               >
-                <Image
-                  source={{ uri: resolvePhotoUri(item.localPath, item.remoteUrl) }}
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  contentPosition={getPhotoContentPosition(item.focalX, item.focalY)}
-                  cachePolicy="memory-disk"
-                />
+                {resolvePhotoUri(item.localPath) ? (
+                  <Image
+                    key={`${item.id}-v${item.localMediaVersion ?? 0}`}
+                    source={{ uri: resolvePhotoUri(item.localPath) }}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                    contentPosition={getPhotoContentPosition(item.focalX, item.focalY)}
+                    cachePolicy="memory-disk"
+                  />
+                ) : (
+                  <View style={styles.tileLoading}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                )}
                 {viewAllSpaces && spaceAccent ? (
                   <View style={[styles.spaceCornerDot, { backgroundColor: spaceAccent }]} />
                 ) : (item.faceCount ?? 0) > 0 && !item.special ? (
@@ -545,6 +554,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#1C1C1E',
     justifyContent: 'flex-end',
+  },
+  tileLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pinBadge: {
     position: 'absolute',

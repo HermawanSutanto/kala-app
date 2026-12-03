@@ -157,7 +157,6 @@ function parseRemotePhoto(
   const photoId = String(data.id);
   const spaceId = String(data.spaceId);
   const qualityMode = data.qualityMode === 'hd_original' ? 'hd_original' : 'webp_saver';
-  const ext = qualityMode === 'hd_original' ? 'jpg' : 'webp';
 
   return {
     id: photoId,
@@ -167,7 +166,7 @@ function parseRemotePhoto(
     senderName: String(data.senderName ?? 'Anggota'),
     capturedAt: String(data.capturedAt ?? new Date().toISOString()),
     timeLabel: String(data.timeLabel ?? '00:00'),
-    localPath: `photos/${spaceId}/${photoId}.${ext}`,
+    localPath: '',
     remoteUrl: typeof data.remoteUrl === 'string' ? data.remoteUrl : null,
     r2Key: typeof data.r2Key === 'string' ? data.r2Key : null,
     mediaVersion: typeof data.mediaVersion === 'number' ? data.mediaVersion : 1,
@@ -200,6 +199,16 @@ export async function pushSpaceToCloud(space: Space, uid: string): Promise<void>
   await setDoc(doc(db, 'spaces', space.id), serializeSpaceForFirestore(space, uid), {
     merge: true,
   });
+  if (space.inviteCode) {
+    await setDoc(
+      doc(db, 'invites', space.inviteCode),
+      {
+        spaceName: space.name,
+        updatedAt: space.updatedAt,
+      },
+      { merge: true }
+    );
+  }
 }
 
 export async function ensureSpaceInviteCode(space: Space, uid: string): Promise<string> {

@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { DATE_CATEGORIES, MAX_DATE_TITLE_LENGTH } from '@/utils/constants';
@@ -111,7 +112,8 @@ function AddDateModalContent({
       <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
         Judul Momen
       </Text>
-      <TextInput
+      <KalaTextInput
+        previewLabel="Judul Tanggal Penting"
         value={title}
         onChangeText={setTitle}
         maxLength={MAX_DATE_TITLE_LENGTH}

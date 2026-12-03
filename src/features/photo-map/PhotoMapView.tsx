@@ -322,7 +322,8 @@ export function PhotoMapView({
         {selectedPhoto && selectedPhoto.location ? (
           <View style={styles.floatRow}>
             <Image
-              source={{ uri: resolvePhotoUri(selectedPhoto.localPath, selectedPhoto.remoteUrl) }}
+              key={`${selectedPhoto.id}-v${selectedPhoto.localMediaVersion ?? 0}`}
+              source={{ uri: resolvePhotoUri(selectedPhoto.localPath) }}
               style={[
                 styles.floatThumb,
                 viewAllSpaces && spaceColorById[selectedPhoto.spaceId]

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LogIn, UserPlus } from 'lucide-react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { normalizeInviteCode } from '@/utils/sync.utils';
@@ -79,7 +80,8 @@ function JoinSpaceContent({ initialCode }: { initialCode: string }) {
           <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
             Kode Undangan / Link Kala
           </Text>
-          <TextInput
+          <KalaTextInput
+            previewLabel="Kode Undangan"
             value={code}
             onChangeText={(txt) => setCode(txt.toUpperCase())}
             autoCapitalize="characters"

@@ -1,5 +1,5 @@
 import React, { memo, useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
@@ -63,6 +63,7 @@ export const CalendarCell = memo(function CalendarCell({
 
   const hasPhotos = photos.length > 0;
   const cover = hasPhotos ? photos[photos.length - 1]! : null;
+  const coverUri = cover ? resolvePhotoUri(cover.localPath) : '';
   const specialPhoto = photos.find((p) => p.special);
   const isSpecial = Boolean(specialPhoto);
   const stickerChar = specialPhoto?.sticker || '✨';
@@ -128,14 +129,21 @@ export const CalendarCell = memo(function CalendarCell({
       >
         {cover ? (
           <View style={[styles.photoInner, { borderRadius: Math.max(2, cellRadius - 2) }]}>
-            <Image
-              source={{ uri: resolvePhotoUri(cover.localPath, cover.remoteUrl) }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              contentPosition={getPhotoContentPosition(cover.focalX, cover.focalY)}
-              cachePolicy="memory-disk"
-              transition={180}
-            />
+            {coverUri ? (
+              <Image
+                key={`${cover.id}-v${cover.localMediaVersion ?? 0}`}
+                source={{ uri: coverUri }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                contentPosition={getPhotoContentPosition(cover.focalX, cover.focalY)}
+                cachePolicy="memory-disk"
+                transition={180}
+              />
+            ) : (
+              <View style={styles.downloadingCenter}>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              </View>
+            )}
             <LinearGradient
               colors={['rgba(0,0,0,0.38)', 'transparent', 'rgba(0,0,0,0.45)']}
               locations={[0, 0.45, 1]}
@@ -220,6 +228,12 @@ const styles = StyleSheet.create({
     width: '100%',
     overflow: 'hidden',
     position: 'relative',
+  },
+  downloadingCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1C1C1E',
   },
   dayNumEmpty: {
     fontSize: 12,

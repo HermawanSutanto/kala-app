@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { triggerHaptic } from '@/utils/haptics.utils';
 
@@ -55,7 +56,8 @@ function EditTextModalContent({
       <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
         {label}
       </Text>
-      <TextInput
+      <KalaTextInput
+        previewLabel={label}
         value={value}
         onChangeText={setValue}
         maxLength={maxLength}

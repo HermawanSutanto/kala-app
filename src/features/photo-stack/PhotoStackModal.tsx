@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -27,6 +26,7 @@ import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { FullScreenImageModal } from '@/components/ui/FullScreenImageModal';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import {
   savePhotoCardToGallery,
@@ -371,12 +371,19 @@ function PhotoStackModalContent({
           <ViewShot ref={cardShotRef} options={{ format: 'png', quality: 1 }}>
             <View collapsable={false} style={styles.polaroidFrame}>
               <View style={styles.polaroidImageBox}>
-                <Image
-                  source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
-                  style={StyleSheet.absoluteFill}
-                  contentFit="cover"
-                  contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
-                />
+                {resolvePhotoUri(photo.localPath) ? (
+                  <Image
+                    key={`${photo.id}-p-v${photo.localMediaVersion ?? 0}`}
+                    source={{ uri: resolvePhotoUri(photo.localPath) }}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="cover"
+                    contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
+                  />
+                ) : (
+                  <View style={styles.loadingFill}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                )}
               </View>
               <View style={styles.polaroidMetaRow}>
                 <Text style={[styles.polaroidDate, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
@@ -434,7 +441,8 @@ function PhotoStackModalContent({
           <Text style={[styles.editLabel, { color: colors.secondary, fontFamily: fonts.bold }]}>
             Edit Catatan, Lokasi & Stiker
           </Text>
-          <TextInput
+          <KalaTextInput
+            previewLabel="Edit Catatan PAP"
             value={editCaption}
             onChangeText={setEditCaption}
             maxLength={MAX_CAPTION_LENGTH}
@@ -545,12 +553,19 @@ function PhotoStackModalContent({
             }}
             style={styles.refocusBox}
           >
-            <Image
-              source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              contentPosition={getPhotoContentPosition(editFocalX, editFocalY)}
-            />
+            {resolvePhotoUri(photo.localPath) ? (
+              <Image
+                key={`${photo.id}-r-v${photo.localMediaVersion ?? 0}`}
+                source={{ uri: resolvePhotoUri(photo.localPath) }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                contentPosition={getPhotoContentPosition(editFocalX, editFocalY)}
+              />
+            ) : (
+              <View style={styles.loadingFill}>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              </View>
+            )}
             <View
               pointerEvents="none"
               style={[
@@ -613,15 +628,22 @@ function PhotoStackModalContent({
 
         <GestureDetector gesture={stageGesture}>
           <Animated.View style={[styles.stackCard, cardAnimStyle]}>
-            <Image
-              source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
-              style={StyleSheet.absoluteFill}
-              contentFit={fitFull ? 'contain' : 'cover'}
-              contentPosition={
-                fitFull ? 'center' : getPhotoContentPosition(photo.focalX, photo.focalY)
-              }
-              cachePolicy="memory-disk"
-            />
+            {resolvePhotoUri(photo.localPath) ? (
+              <Image
+                key={`${photo.id}-v${photo.localMediaVersion ?? 0}`}
+                source={{ uri: resolvePhotoUri(photo.localPath) }}
+                style={StyleSheet.absoluteFill}
+                contentFit={fitFull ? 'contain' : 'cover'}
+                contentPosition={
+                  fitFull ? 'center' : getPhotoContentPosition(photo.focalX, photo.focalY)
+                }
+                cachePolicy="memory-disk"
+              />
+            ) : (
+              <View style={styles.loadingFill}>
+                <ActivityIndicator size="large" color="#FFFFFF" />
+              </View>
+            )}
             <View style={styles.topMetaRow}>
               <View style={styles.metaBadge}>
                 {viewAllSpaces && photoSpace ? (
@@ -777,7 +799,8 @@ function PhotoStackModalContent({
       </ScrollView>
 
       <View style={styles.commentForm}>
-        <TextInput
+        <KalaTextInput
+          previewLabel="Komentar PAP"
           value={commentText}
           onChangeText={setCommentText}
           maxLength={MAX_COMMENT_LENGTH}
@@ -918,6 +941,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#141416',
     justifyContent: 'space-between',
+  },
+  loadingFill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   topMetaRow: {
     flexDirection: 'row',

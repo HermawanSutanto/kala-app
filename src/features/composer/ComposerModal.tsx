@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -18,6 +17,7 @@ import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
 import { FullScreenImageModal } from '@/components/ui/FullScreenImageModal';
 import { IosSwitch } from '@/components/ui/IosSwitch';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import {
   detectFacesOnImage,
   type FaceDetectionResult,
@@ -561,7 +561,8 @@ function ComposerModalContent({
       ) : null}
 
       {/* Caption */}
-      <TextInput
+      <KalaTextInput
+        previewLabel="Catatan PAP"
         value={caption}
         onChangeText={setCaption}
         maxLength={MAX_CAPTION_LENGTH}

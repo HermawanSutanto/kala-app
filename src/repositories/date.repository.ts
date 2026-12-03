@@ -140,6 +140,26 @@ export const dateRepository = {
     ]);
   },
 
+  renameAutoBirthdayTitle(oldName: string, newName: string): ImportantDate[] {
+    const cleanOld = oldName.trim();
+    const cleanNew = newName.trim();
+    if (!cleanOld || !cleanNew || cleanOld === cleanNew) return [];
+    const db = getDatabase();
+    const oldTitle = `Ulang Tahun ${cleanOld}`;
+    const newTitle = `Ulang Tahun ${cleanNew}`;
+    const now = new Date().toISOString();
+    const rows = db.getAllSync<DateRow>(
+      'SELECT * FROM important_dates WHERE auto_birthday = 1 AND title = ?;',
+      [oldTitle]
+    );
+    if (rows.length === 0) return [];
+    db.runSync(
+      'UPDATE important_dates SET title = ?, updated_at = ? WHERE auto_birthday = 1 AND title = ?;',
+      [newTitle, now, oldTitle]
+    );
+    return rows.map((r) => ({ ...mapDateRow(r), title: newTitle, updatedAt: now }));
+  },
+
   upsertRemoteDate(item: ImportantDate): void {
     const db = getDatabase();
     db.runSync(

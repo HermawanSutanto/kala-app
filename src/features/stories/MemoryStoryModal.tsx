@@ -125,13 +125,16 @@ function MemoryStoryPlayer() {
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={handleClose}>
       <View style={styles.root}>
         <Animated.View style={[StyleSheet.absoluteFill, imageAnimStyle]}>
-          <Image
-            source={{ uri: resolvePhotoUri(photo.localPath, photo.remoteUrl) }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
-            cachePolicy="memory-disk"
-          />
+          {resolvePhotoUri(photo.localPath) ? (
+            <Image
+              key={`${photo.id}-v${photo.localMediaVersion ?? 0}`}
+              source={{ uri: resolvePhotoUri(photo.localPath) }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              contentPosition={getPhotoContentPosition(photo.focalX, photo.focalY)}
+              cachePolicy="memory-disk"
+            />
+          ) : null}
         </Animated.View>
 
         <LinearGradient

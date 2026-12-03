@@ -16,6 +16,7 @@ import { ErrorBoundary } from '@/components/feedback/ErrorBoundary';
 import { KalaSplashOverlay } from '@/components/feedback/KalaSplashOverlay';
 import { AmbientBackground } from '@/components/glass/AmbientBackground';
 import { GlassToast } from '@/components/glass/GlassToast';
+import { KeyboardInputPreviewBar } from '@/components/ui/KeyboardInputPreviewBar';
 import { OnThisDayModal } from '@/features/calendar/OnThisDayModal';
 import { YearHeatmapModal } from '@/features/calendar/YearHeatmapModal';
 import { CloudMigrationModal } from '@/features/auth/CloudMigrationModal';
@@ -137,11 +138,13 @@ export default function RootLayout() {
                   <OnThisDayModal />
                   <WidgetPreviewModal />
                   <ConfettiOverlay />
+                  <KeyboardInputPreviewBar />
                   <GlassToast />
                 </>
               ) : (
                 <>
                   <WelcomeOnboardingScreen />
+                  <KeyboardInputPreviewBar />
                   <GlassToast />
                 </>
               )

@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppStore } from '@/store/useAppStore';
 import { THEME_PRESETS, getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -208,7 +208,8 @@ export function WelcomeOnboardingScreen() {
           <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
             Nama Panggilan Kamu
           </Text>
-          <TextInput
+          <KalaTextInput
+            previewLabel="Nama Panggilan"
             value={userName}
             onChangeText={setUserName}
             maxLength={MAX_SPACE_NAME_LENGTH}
@@ -320,7 +321,8 @@ export function WelcomeOnboardingScreen() {
           <Text style={[styles.label, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
             Nama Space Pertama
           </Text>
-          <TextInput
+          <KalaTextInput
+            previewLabel="Nama Space Pertama"
             value={spaceName}
             onChangeText={setSpaceName}
             maxLength={MAX_SPACE_NAME_LENGTH}

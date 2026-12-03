@@ -22,14 +22,13 @@ export interface SavedPhotoResult {
 }
 
 export function resolvePhotoUri(relativePath: string, fallbackRemoteUrl?: string | null): string {
+  void fallbackRemoteUrl;
   if (!relativePath) {
-    return fallbackRemoteUrl ?? '';
+    return '';
   }
   if (
     relativePath.startsWith('file://') ||
-    relativePath.startsWith('content://') ||
-    relativePath.startsWith('https://') ||
-    relativePath.startsWith('http://')
+    relativePath.startsWith('content://')
   ) {
     return relativePath;
   }

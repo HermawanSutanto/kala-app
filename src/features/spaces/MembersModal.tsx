@@ -4,7 +4,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Trash2, UserPlus } from 'lucide-react-native';
@@ -12,6 +11,7 @@ import { Trash2, UserPlus } from 'lucide-react-native';
 import { GlassModalSheet } from '@/components/glass/GlassModalSheet';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { FilterChip } from '@/components/ui/FilterChip';
+import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { formatDayMonthShort } from '@/utils/date.utils';
@@ -132,7 +132,8 @@ function MembersModalContent() {
         {draftMembers.map((member, idx) => (
           <GlassSurface key={member.id} variant="card" style={styles.memberCard}>
             <View style={styles.memberTop}>
-              <TextInput
+              <KalaTextInput
+                previewLabel={`Nama Anggota #${idx + 1}`}
                 value={member.name}
                 onChangeText={(txt) =>
                   setDraftMembers((prev) =>
@@ -158,7 +159,8 @@ function MembersModalContent() {
                 </Pressable>
               ) : null}
             </View>
-            <TextInput
+            <KalaTextInput
+              previewLabel={`Tanggal Lahir ${member.name || `#${idx + 1}`}`}
               value={member.birthdayIso ?? ''}
               onChangeText={(txt) => handleUpdateBirthday(member.id, txt)}
               maxLength={10}
@@ -186,7 +188,8 @@ function MembersModalContent() {
               Tambah Anggota Lokal
             </Text>
           </View>
-          <TextInput
+          <KalaTextInput
+            previewLabel="Nama Anggota Baru"
             value={newName}
             onChangeText={setNewName}
             maxLength={24}
@@ -202,7 +205,8 @@ function MembersModalContent() {
               },
             ]}
           />
-          <TextInput
+          <KalaTextInput
+            previewLabel="Tanggal Lahir Baru (YYYY-MM-DD)"
             value={newBirthdayIso}
             onChangeText={setNewBirthdayIso}
             maxLength={10}

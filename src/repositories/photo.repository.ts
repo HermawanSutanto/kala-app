@@ -495,6 +495,72 @@ export const photoRepository = {
     );
   },
 
+  renameLocalUserAcrossAllSpaces(params: {
+    oldName: string;
+    newName: string;
+    userIds: string[];
+  }): {
+    updatedPhotos: { id: string; spaceId: string }[];
+    updatedComments: { id: string; photoId: string; spaceId: string }[];
+  } {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const idsSet = new Set(params.userIds.filter((id) => id.trim().length > 0));
+    const oldClean = params.oldName.trim();
+
+    const allPhotos = db.getAllSync<{
+      id: string;
+      space_id: string;
+      sender_id: string;
+      sender_name: string;
+    }>('SELECT id, space_id, sender_id, sender_name FROM pap_photos;');
+
+    const updatedPhotos: { id: string; spaceId: string }[] = [];
+    for (const row of allPhotos) {
+      if (idsSet.has(row.sender_id) || (oldClean.length > 0 && row.sender_name === oldClean)) {
+        if (row.sender_name !== params.newName) {
+          db.runSync('UPDATE pap_photos SET sender_name = ?, updated_at = ? WHERE id = ?;', [
+            params.newName,
+            now,
+            row.id,
+          ]);
+          updatedPhotos.push({ id: row.id, spaceId: row.space_id });
+        }
+      }
+    }
+
+    const allComments = db.getAllSync<{
+      id: string;
+      photo_id: string;
+      author_id: string;
+      author_name: string;
+      space_id: string;
+    }>(
+      `SELECT c.id, c.photo_id, c.author_id, c.author_name, p.space_id
+       FROM photo_comments c
+       INNER JOIN pap_photos p ON p.id = c.photo_id;`
+    );
+
+    const updatedComments: { id: string; photoId: string; spaceId: string }[] = [];
+    for (const row of allComments) {
+      if (idsSet.has(row.author_id) || (oldClean.length > 0 && row.author_name === oldClean)) {
+        if (row.author_name !== params.newName) {
+          db.runSync('UPDATE photo_comments SET author_name = ? WHERE id = ?;', [
+            params.newName,
+            row.id,
+          ]);
+          updatedComments.push({
+            id: row.id,
+            photoId: row.photo_id,
+            spaceId: row.space_id,
+          });
+        }
+      }
+    }
+
+    return { updatedPhotos, updatedComments };
+  },
+
   addComment(params: { photoId: string; authorId: string; authorName: string; text: string }): PhotoComment {
     const db = getDatabase();
     const comment: PhotoComment = {

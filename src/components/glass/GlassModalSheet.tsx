@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -27,6 +27,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 
 import { GlassSurface } from '@/components/glass/GlassSurface';
+import { KeyboardInputPreviewBar } from '@/components/ui/KeyboardInputPreviewBar';
+import { useInputPreviewStore } from '@/store/useInputPreviewStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 interface GlassModalSheetProps {
@@ -52,13 +54,40 @@ export function GlassModalSheet({
   const { height: windowHeight } = useWindowDimensions();
   const { colors, fonts } = useAppTheme();
   const [expanded, setExpanded] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    if (!visible) return;
+    useInputPreviewStore.getState().incrementModalCount();
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      useInputPreviewStore.getState().decrementModalCount();
+      setKeyboardHeight(0);
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
 
   const topSafe = Math.max(insets.top, 16) + 12;
   const bottomSafe = Math.max(insets.bottom, 12) + 8;
-  const maxSheetHeight = Math.max(280, Math.round(windowHeight - topSafe - bottomSafe));
-  const defaultSheetHeight = Math.max(280, Math.round(maxSheetHeight * 0.84));
+  const effectiveBottomOffset = keyboardHeight > 0 ? keyboardHeight + 82 : bottomSafe;
+  const maxSheetHeight = Math.max(
+    180,
+    Math.round(windowHeight - topSafe - effectiveBottomOffset)
+  );
+  const defaultSheetHeight = Math.max(
+    180,
+    Math.round(maxSheetHeight * (keyboardHeight > 0 ? 1 : 0.84))
+  );
   const activeMaxHeight = expanded ? maxSheetHeight : defaultSheetHeight;
-  const maxScrollBodyHeight = Math.max(180, activeMaxHeight - 106);
+  const maxScrollBodyHeight = Math.max(130, activeMaxHeight - 106);
 
   const sheetTranslateY = useSharedValue(0);
 
@@ -122,10 +151,7 @@ export function GlassModalSheet({
       onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.root}>
-        <KeyboardAvoidingView
-          style={styles.root}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={styles.root}>
           <Animated.View style={[styles.backdropWrap, backdropAnimStyle]}>
             <Pressable
               style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
@@ -137,7 +163,10 @@ export function GlassModalSheet({
           <Animated.View
             style={[
               styles.sheetContainer,
-              { paddingBottom: bottomSafe, maxHeight: activeMaxHeight + bottomSafe },
+              {
+                paddingBottom: effectiveBottomOffset,
+                maxHeight: activeMaxHeight + effectiveBottomOffset,
+              },
               sheetAnimStyle,
             ]}
             pointerEvents="box-none"
@@ -216,7 +245,8 @@ export function GlassModalSheet({
               )}
             </GlassSurface>
           </Animated.View>
-        </KeyboardAvoidingView>
+          <KeyboardInputPreviewBar inModal keyboardHeightOverride={keyboardHeight} />
+        </View>
       </GestureHandlerRootView>
     </Modal>
   );
