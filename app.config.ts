@@ -5,7 +5,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Kala',
   slug: 'kala-app',
   version: '1.0.0',
+  runtimeVersion: '1.0.0',
   scheme: 'kala',
+  updates: {
+    url: 'https://u.expo.dev/fabba171-1d97-41c1-aab4-b46bd3cbaaa5',
+    enabled: true,
+    checkAutomatically: 'ON_LOAD',
+    fallbackToCacheTimeout: 0,
+  },
+  extra: {
+    eas: {
+      projectId: 'fabba171-1d97-41c1-aab4-b46bd3cbaaa5',
+    },
+  },
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',

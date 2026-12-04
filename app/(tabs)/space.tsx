@@ -34,6 +34,11 @@ import { IosSwitch } from '@/components/ui/IosSwitch';
 import { EditTextModal } from '@/features/spaces/EditTextModal';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { isR2WorkerConfigured } from '@/services/firebase.service';
+import {
+  checkAndFetchOtaUpdate,
+  getOtaStatusInfo,
+  reloadForOtaUpdate,
+} from '@/services/otaUpdate.service';
 import { useAppStore } from '@/store/useAppStore';
 import { THEME_PRESETS } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -91,6 +96,7 @@ export default function SpaceScreen() {
   const showToast = useAppStore((s) => s.showToast);
 
   const [editMode, setEditMode] = useState<'profile' | 'space' | null>(null);
+  const [checkingOta, setCheckingOta] = useState(false);
 
   if (!activeSpace) return null;
 
@@ -102,6 +108,30 @@ export default function SpaceScreen() {
         : `Mode Circle maksimal ${activeSpace.memberCap} orang · ${activeSpace.isShared ? 'Cloud' : 'Lokal'}`;
 
   const r2Configured = isR2WorkerConfigured();
+  const otaInfo = getOtaStatusInfo();
+
+  const handleCheckOta = async () => {
+    if (checkingOta) return;
+    setCheckingOta(true);
+    try {
+      const result = await checkAndFetchOtaUpdate();
+      if (result.status === 'ready_to_reload') {
+        Alert.alert('Pembaruan Siap', result.message, [
+          { text: 'Nanti', style: 'cancel' },
+          {
+            text: 'Muat Ulang Sekarang',
+            onPress: () => {
+              void reloadForOtaUpdate();
+            },
+          },
+        ]);
+        return;
+      }
+      showToast(result.message);
+    } finally {
+      setCheckingOta(false);
+    }
+  };
 
   const frames: CalendarFrameStyle[] = ['minimal', 'polaroid', 'film'];
 
@@ -634,6 +664,28 @@ export default function SpaceScreen() {
               {formatBytesReadable(storageBytes)}
             </Text>
           </View>
+
+          <Pressable
+            onPress={() => {
+              void handleCheckOta();
+            }}
+            disabled={checkingOta}
+            style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}
+          >
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Cek Pembaruan Aplikasi (OTA)
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                {`v${otaInfo.runtimeVersion} · channel ${otaInfo.channel}${otaInfo.updateIdShort ? ` · #${otaInfo.updateIdShort}` : ''}`}
+              </Text>
+            </View>
+            {checkingOta ? (
+              <ActivityIndicator size="small" color={spaceTheme.accent} />
+            ) : (
+              <RefreshCw size={15} color={spaceTheme.accent} />
+            )}
+          </Pressable>
 
           <Pressable
             onPress={() => {
