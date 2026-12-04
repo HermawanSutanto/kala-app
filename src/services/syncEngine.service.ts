@@ -27,186 +27,203 @@ import { needsMediaDownload, shouldSyncSpaceToCloud } from '@/utils/sync.utils';
 import type { AuthUserProfile, PapPhoto, PhotoComment, Space } from '@/types/domain.types';
 
 let syncInFlight = false;
+let syncRescanRequested = false;
 const activeDownloads = new Set<string>();
 
 export async function processSyncQueue(authUser: AuthUserProfile | null): Promise<{
   processed: number;
   failed: number;
   remaining: number;
+  lastError: string | null;
 }> {
   if (!authUser || !isFirebaseConfigured()) {
     return {
       processed: 0,
       failed: 0,
       remaining: syncQueueRepository.getPendingCount(),
+      lastError: null,
     };
   }
   if (syncInFlight) {
+    syncRescanRequested = true;
     return {
       processed: 0,
       failed: 0,
       remaining: syncQueueRepository.getPendingCount(),
+      lastError: null,
     };
   }
 
   syncInFlight = true;
+  syncRescanRequested = false;
   let processed = 0;
   let failed = 0;
+  let lastError: string | null = null;
+  const failedIdsThisRun = new Set<string>();
 
   try {
-    const spaces = spaceRepository.getAllSpaces();
-    const spaceMap = new Map(spaces.map((s) => [s.id, s]));
-    const queue = syncQueueRepository.getPendingItems();
     const idToken = await getCurrentFirebaseIdToken();
 
-    for (const item of queue) {
-      const space = spaceMap.get(item.spaceId);
-      if (item.entityType !== 'photo' && (!space || !shouldSyncSpaceToCloud(space))) {
-        syncQueueRepository.remove(item.id);
-        continue;
+    do {
+      syncRescanRequested = false;
+      const spaces = spaceRepository.getAllSpaces();
+      const spaceMap = new Map(spaces.map((s) => [s.id, s]));
+      const queue = syncQueueRepository.getPendingItems();
+
+      for (const item of queue) {
+        if (failedIdsThisRun.has(item.id)) continue;
+        const space = spaceMap.get(item.spaceId);
+        if (item.entityType !== 'photo' && (!space || !shouldSyncSpaceToCloud(space))) {
+          syncQueueRepository.remove(item.id);
+          continue;
+        }
+
+        try {
+          if (item.entityType === 'space' && space) {
+            await pushSpaceToCloud(space, authUser.uid);
+            spaceRepository.updateCloudMeta(space.id, {
+              syncStatus: 'synced',
+              lastSyncedAt: new Date().toISOString(),
+            });
+            syncQueueRepository.remove(item.id);
+            processed += 1;
+            continue;
+          }
+
+          if (item.entityType === 'photo') {
+            if (item.operation === 'purge_media') {
+              let payload: { r2Key?: string | null } = {};
+              try {
+                payload = item.payloadJson
+                  ? (JSON.parse(item.payloadJson) as { r2Key?: string | null })
+                  : {};
+              } catch {
+                payload = {};
+              }
+              if (payload.r2Key && idToken && isR2WorkerConfigured()) {
+                await deletePhotoFromR2({
+                  spaceId: item.spaceId,
+                  photoId: item.entityId,
+                  r2Key: payload.r2Key,
+                  idToken,
+                });
+              }
+              await deletePhotoDocFromCloud(item.spaceId, item.entityId);
+              syncQueueRepository.remove(item.id);
+              processed += 1;
+              continue;
+            }
+
+            if (!space || !shouldSyncSpaceToCloud(space)) {
+              syncQueueRepository.remove(item.id);
+              continue;
+            }
+
+            const photo = photoRepository.getPhotoById(item.entityId);
+            if (!photo) {
+              syncQueueRepository.remove(item.id);
+              continue;
+            }
+
+            let updatedPhoto = photo;
+            const hasLocalFile = await localFileExists(photo.localPath);
+            const needsUpload =
+              hasLocalFile &&
+              (!photo.r2Key ||
+                (photo.localMediaVersion ?? 1) > (photo.mediaVersion ?? 0));
+
+            if (needsUpload && !photo.deletedAt) {
+              if (!isR2WorkerConfigured() || !idToken) {
+                // R2 Worker belum disiapkan: tetap sinkronkan metadata ke Firestore dulu
+              } else {
+                const uploadRes = await uploadPhotoToR2({
+                  localPath: photo.localPath,
+                  spaceId: photo.spaceId,
+                  photoId: photo.id,
+                  qualityMode: photo.qualityMode,
+                  idToken,
+                });
+                const nextMediaVersion = Math.max(
+                  photo.mediaVersion ?? 1,
+                  photo.localMediaVersion ?? 1
+                );
+                photoRepository.updateCloudMediaState(photo.id, {
+                  r2Key: uploadRes.r2Key,
+                  remoteUrl: uploadRes.remoteUrl,
+                  mediaVersion: nextMediaVersion,
+                  syncStatus: 'synced',
+                });
+                updatedPhoto = {
+                  ...photo,
+                  r2Key: uploadRes.r2Key,
+                  remoteUrl: uploadRes.remoteUrl,
+                  mediaVersion: nextMediaVersion,
+                  syncStatus: 'synced',
+                };
+              }
+            }
+
+            await pushPhotoMetadataToCloud(updatedPhoto);
+            photoRepository.updateCloudMediaState(updatedPhoto.id, {
+              syncStatus: 'synced',
+            });
+            syncQueueRepository.remove(item.id);
+            processed += 1;
+            continue;
+          }
+
+          if (item.entityType === 'comment') {
+            if (item.operation === 'delete') {
+              await deleteCommentFromCloud(item.spaceId, item.entityId);
+              syncQueueRepository.remove(item.id);
+              processed += 1;
+              continue;
+            }
+            if (!item.payloadJson) {
+              syncQueueRepository.remove(item.id);
+              continue;
+            }
+            const comment = JSON.parse(item.payloadJson) as PhotoComment;
+            await pushCommentToCloud(item.spaceId, comment);
+            syncQueueRepository.remove(item.id);
+            processed += 1;
+            continue;
+          }
+
+          if (item.entityType === 'date') {
+            if (item.operation === 'delete') {
+              await deleteDateFromCloud(item.spaceId, item.entityId);
+              syncQueueRepository.remove(item.id);
+              processed += 1;
+              continue;
+            }
+            const dates = dateRepository.getDatesBySpace(item.spaceId);
+            const found = dates.find((d) => d.id === item.entityId);
+            if (found) {
+              await pushDateToCloud(found);
+            }
+            syncQueueRepository.remove(item.id);
+            processed += 1;
+          }
+        } catch (err) {
+          failed += 1;
+          failedIdsThisRun.add(item.id);
+          const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi';
+          lastError = msg;
+          syncQueueRepository.markFailed(item.id, msg);
+        }
       }
-
-      try {
-        if (item.entityType === 'space' && space) {
-          await pushSpaceToCloud(space, authUser.uid);
-          spaceRepository.updateCloudMeta(space.id, {
-            syncStatus: 'synced',
-            lastSyncedAt: new Date().toISOString(),
-          });
-          syncQueueRepository.remove(item.id);
-          processed += 1;
-          continue;
-        }
-
-        if (item.entityType === 'photo') {
-          if (item.operation === 'purge_media') {
-            let payload: { r2Key?: string | null } = {};
-            try {
-              payload = item.payloadJson
-                ? (JSON.parse(item.payloadJson) as { r2Key?: string | null })
-                : {};
-            } catch {
-              payload = {};
-            }
-            if (payload.r2Key && idToken && isR2WorkerConfigured()) {
-              await deletePhotoFromR2({
-                spaceId: item.spaceId,
-                photoId: item.entityId,
-                r2Key: payload.r2Key,
-                idToken,
-              });
-            }
-            await deletePhotoDocFromCloud(item.spaceId, item.entityId);
-            syncQueueRepository.remove(item.id);
-            processed += 1;
-            continue;
-          }
-
-          if (!space || !shouldSyncSpaceToCloud(space)) {
-            syncQueueRepository.remove(item.id);
-            continue;
-          }
-
-          const photo = photoRepository.getPhotoById(item.entityId);
-          if (!photo) {
-            syncQueueRepository.remove(item.id);
-            continue;
-          }
-
-          let updatedPhoto = photo;
-          const hasLocalFile = await localFileExists(photo.localPath);
-          const needsUpload =
-            hasLocalFile &&
-            (!photo.r2Key ||
-              (photo.localMediaVersion ?? 1) > (photo.mediaVersion ?? 0));
-
-          if (needsUpload && !photo.deletedAt) {
-            if (!isR2WorkerConfigured() || !idToken) {
-              // R2 Worker belum disiapkan: tetap sinkronkan metadata ke Firestore dulu
-            } else {
-              const uploadRes = await uploadPhotoToR2({
-                localPath: photo.localPath,
-                spaceId: photo.spaceId,
-                photoId: photo.id,
-                qualityMode: photo.qualityMode,
-                idToken,
-              });
-              const nextMediaVersion = Math.max(
-                photo.mediaVersion ?? 1,
-                photo.localMediaVersion ?? 1
-              );
-              photoRepository.updateCloudMediaState(photo.id, {
-                r2Key: uploadRes.r2Key,
-                remoteUrl: uploadRes.remoteUrl,
-                mediaVersion: nextMediaVersion,
-                syncStatus: 'synced',
-              });
-              updatedPhoto = {
-                ...photo,
-                r2Key: uploadRes.r2Key,
-                remoteUrl: uploadRes.remoteUrl,
-                mediaVersion: nextMediaVersion,
-                syncStatus: 'synced',
-              };
-            }
-          }
-
-          await pushPhotoMetadataToCloud(updatedPhoto);
-          photoRepository.updateCloudMediaState(updatedPhoto.id, {
-            syncStatus: 'synced',
-          });
-          syncQueueRepository.remove(item.id);
-          processed += 1;
-          continue;
-        }
-
-        if (item.entityType === 'comment') {
-          if (item.operation === 'delete') {
-            await deleteCommentFromCloud(item.spaceId, item.entityId);
-            syncQueueRepository.remove(item.id);
-            processed += 1;
-            continue;
-          }
-          if (!item.payloadJson) {
-            syncQueueRepository.remove(item.id);
-            continue;
-          }
-          const comment = JSON.parse(item.payloadJson) as PhotoComment;
-          await pushCommentToCloud(item.spaceId, comment);
-          syncQueueRepository.remove(item.id);
-          processed += 1;
-          continue;
-        }
-
-        if (item.entityType === 'date') {
-          if (item.operation === 'delete') {
-            await deleteDateFromCloud(item.spaceId, item.entityId);
-            syncQueueRepository.remove(item.id);
-            processed += 1;
-            continue;
-          }
-          const dates = dateRepository.getDatesBySpace(item.spaceId);
-          const found = dates.find((d) => d.id === item.entityId);
-          if (found) {
-            await pushDateToCloud(found);
-          }
-          syncQueueRepository.remove(item.id);
-          processed += 1;
-        }
-      } catch (err) {
-        failed += 1;
-        const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi';
-        syncQueueRepository.markFailed(item.id, msg);
-      }
-    }
+    } while (syncRescanRequested);
   } finally {
     syncInFlight = false;
+    syncRescanRequested = false;
   }
 
   return {
     processed,
     failed,
     remaining: syncQueueRepository.getPendingCount(),
+    lastError,
   };
 }
 

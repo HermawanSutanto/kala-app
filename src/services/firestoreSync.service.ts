@@ -224,14 +224,22 @@ export async function pushSpaceToCloud(space: Space, uid: string): Promise<void>
     merge: true,
   });
   if (space.inviteCode) {
-    await setDoc(
-      doc(db, 'invites', space.inviteCode),
-      {
-        spaceName: space.name,
-        updatedAt: space.updatedAt,
-      },
-      { merge: true }
-    );
+    try {
+      await setDoc(
+        doc(db, 'invites', space.inviteCode),
+        {
+          code: space.inviteCode,
+          spaceId: space.id,
+          spaceName: space.name,
+          spaceType: space.type,
+          memberCap: space.memberCap,
+          updatedAt: space.updatedAt,
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-blocking: spaces/{id} sudah tersinkron; jangan menggagalkan antrean rename/edit space
+    }
   }
 }
 

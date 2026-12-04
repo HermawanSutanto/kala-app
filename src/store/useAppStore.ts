@@ -1119,8 +1119,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     spaceRepository.updateMembers(space.id, cleaned);
 
     const existingDates = state.datesBySpace[space.id] ?? [];
-    for (const d of existingDates) {
-      if (d.autoBirthday && d.notificationId) {
+    const oldAutoBirthdayDates = existingDates.filter((d) => d.autoBirthday);
+    for (const d of oldAutoBirthdayDates) {
+      if (d.notificationId) {
         await cancelScheduledReminder(d.notificationId);
       }
     }
@@ -1183,6 +1184,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         spaceId: space.id,
         operation: 'upsert',
       });
+      for (const oldDate of oldAutoBirthdayDates) {
+        syncQueueRepository.enqueue({
+          entityType: 'date',
+          entityId: oldDate.id,
+          spaceId: space.id,
+          operation: 'delete',
+        });
+      }
       for (const d of createdAutoDates) {
         syncQueueRepository.enqueue({
           entityType: 'date',
@@ -1192,7 +1201,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       }
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
-      void get().triggerCloudSync();
+      if (!renamedSelfName) {
+        void get().triggerCloudSync();
+      }
     }
     if (renamedSelfName) {
       get().setLocalUserName(renamedSelfName);
@@ -2398,7 +2409,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         return {
           syncState: res.failed > 0 ? 'error' : 'idle',
-          syncMessage: res.failed > 0 ? `${res.failed} gagal disinkronkan` : null,
+          syncMessage:
+            res.failed > 0
+              ? res.lastError
+                ? `${res.failed} gagal disinkronkan · ${res.lastError}`
+                : `${res.failed} gagal disinkronkan`
+              : null,
           pendingSyncCount: res.remaining,
           storageBytes,
           spaces: latestSpaces,
