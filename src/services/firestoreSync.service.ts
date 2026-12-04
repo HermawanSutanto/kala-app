@@ -1,12 +1,13 @@
 import {
+  Timestamp,
   collection,
-  deleteDoc,
   deleteField,
   doc,
   getDoc,
   onSnapshot,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   where,
 } from 'firebase/firestore';
@@ -88,6 +89,8 @@ function serializePhotoForFirestore(photo: PapPhoto): Record<string, unknown> {
     createdAt: photo.createdAt,
     updatedAt: photo.updatedAt,
     deletedAt: photo.deletedAt ?? null,
+    purged: false,
+    serverUpdatedAt: serverTimestamp(),
   };
 }
 
@@ -99,6 +102,8 @@ function serializeCommentForFirestore(comment: PhotoComment): Record<string, unk
     authorName: comment.authorName,
     text: comment.text,
     createdAt: comment.createdAt,
+    purged: false,
+    serverUpdatedAt: serverTimestamp(),
   };
 }
 
@@ -113,7 +118,25 @@ function serializeDateForFirestore(item: ImportantDate): Record<string, unknown>
     autoBirthday: item.autoBirthday,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    purged: false,
+    serverUpdatedAt: serverTimestamp(),
   };
+}
+
+function extractServerUpdatedMs(raw: Record<string, unknown>): number | null {
+  const value = raw.serverUpdatedAt as
+    | { toMillis?: () => number; seconds?: number }
+    | null
+    | undefined;
+  if (!value) return null;
+  if (typeof value.toMillis === 'function') {
+    const ms = value.toMillis();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value.seconds === 'number' && Number.isFinite(value.seconds)) {
+    return value.seconds * 1000;
+  }
+  return null;
 }
 
 function parseRemoteSpace(data: Record<string, unknown>): Space {
@@ -396,13 +419,31 @@ export async function pushCommentToCloud(spaceId: string, comment: PhotoComment)
 export async function deleteCommentFromCloud(spaceId: string, commentId: string): Promise<void> {
   if (!isFirebaseConfigured()) return;
   const db = getFirebaseDb();
-  await deleteDoc(doc(db, 'spaces', spaceId, 'comments', commentId));
+  await setDoc(
+    doc(db, 'spaces', spaceId, 'comments', commentId),
+    {
+      id: commentId,
+      purged: true,
+      serverUpdatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 }
 
 export async function deletePhotoDocFromCloud(spaceId: string, photoId: string): Promise<void> {
   if (!isFirebaseConfigured()) return;
   const db = getFirebaseDb();
-  await deleteDoc(doc(db, 'spaces', spaceId, 'photos', photoId));
+  await setDoc(
+    doc(db, 'spaces', spaceId, 'photos', photoId),
+    {
+      id: photoId,
+      spaceId,
+      purged: true,
+      deletedAt: new Date().toISOString(),
+      serverUpdatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 }
 
 export async function pushDateToCloud(item: ImportantDate): Promise<void> {
@@ -418,7 +459,17 @@ export async function pushDateToCloud(item: ImportantDate): Promise<void> {
 export async function deleteDateFromCloud(spaceId: string, dateId: string): Promise<void> {
   if (!isFirebaseConfigured()) return;
   const db = getFirebaseDb();
-  await deleteDoc(doc(db, 'spaces', spaceId, 'dates', dateId));
+  await setDoc(
+    doc(db, 'spaces', spaceId, 'dates', dateId),
+    {
+      id: dateId,
+      spaceId,
+      purged: true,
+      deletedAt: new Date().toISOString(),
+      serverUpdatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 }
 
 export function subscribeUserSharedSpaces(
@@ -443,82 +494,195 @@ export function subscribeUserSharedSpaces(
   );
 }
 
+export interface DeltaSyncCursors {
+  photosMs?: number | null;
+  commentsMs?: number | null;
+  datesMs?: number | null;
+}
+
+function resolveNextCursorMs(
+  docs: { data: () => Record<string, unknown> }[],
+  prevCursorMs: number | null | undefined,
+  isFullSync: boolean,
+  fromCache: boolean
+): number {
+  let maxMs = 0;
+  for (const d of docs) {
+    const ms = extractServerUpdatedMs(d.data());
+    if (ms && ms > maxMs) {
+      maxMs = ms;
+    }
+  }
+  if (maxMs > 0) {
+    return Math.max(prevCursorMs ?? 0, maxMs);
+  }
+  if (isFullSync && !fromCache) {
+    return Math.max(prevCursorMs ?? 0, Date.now() - 30_000);
+  }
+  return prevCursorMs ?? 0;
+}
+
 export function subscribeSharedSpaceContent(
   spaceId: string,
   currentUid: string,
   callbacks: {
-    onPhotosAndComments: (photos: PapPhoto[], comments: PhotoComment[]) => void;
-    onDates: (dates: ImportantDate[]) => void;
+    cursors?: DeltaSyncCursors;
+    onPhotosDelta: (payload: {
+      upserts: PapPhoto[];
+      purgedIds: string[];
+      isFullSync: boolean;
+      nextCursorMs: number;
+    }) => void;
+    onCommentsDelta: (payload: {
+      upserts: PhotoComment[];
+      purgedIds: string[];
+      isFullSync: boolean;
+      nextCursorMs: number;
+    }) => void;
+    onDatesDelta: (payload: {
+      upserts: ImportantDate[];
+      purgedIds: string[];
+      isFullSync: boolean;
+      nextCursorMs: number;
+    }) => void;
     onError?: (err: Error) => void;
   }
 ): () => void {
   if (!isFirebaseConfigured()) return () => undefined;
   const db = getFirebaseDb();
 
-  let latestRawPhotos: Record<string, unknown>[] = [];
-  let latestComments: PhotoComment[] = [];
+  const emptyCommentMap = new Map<string, PhotoComment[]>();
 
-  const emitMergedPhotos = () => {
-    const map = new Map<string, PhotoComment[]>();
-    for (const c of latestComments) {
-      const arr = map.get(c.photoId) ?? [];
-      arr.push(c);
-      map.set(c.photoId, arr);
-    }
-    map.forEach((arr) => arr.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
-    const parsed = latestRawPhotos.map((raw) => parseRemotePhoto(raw, map, currentUid));
-    callbacks.onPhotosAndComments(parsed, latestComments);
-  };
+  const photosCursorMs = callbacks.cursors?.photosMs;
+  const photosFullSync = !(photosCursorMs && photosCursorMs > 0);
+  const photosTarget = photosFullSync
+    ? collection(db, 'spaces', spaceId, 'photos')
+    : query(
+        collection(db, 'spaces', spaceId, 'photos'),
+        where('serverUpdatedAt', '>', Timestamp.fromMillis(Math.max(0, photosCursorMs - 1000)))
+      );
 
   const unsubPhotos = onSnapshot(
-    collection(db, 'spaces', spaceId, 'photos'),
+    photosTarget,
     (snap) => {
-      latestRawPhotos = snap.docs.map((d) => d.data() as Record<string, unknown>);
-      emitMergedPhotos();
+      const upserts: PapPhoto[] = [];
+      const purgedIds: string[] = [];
+      for (const d of snap.docs) {
+        const raw = d.data() as Record<string, unknown>;
+        if (raw.purged === true) {
+          purgedIds.push(String(raw.id ?? d.id));
+        } else {
+          upserts.push(parseRemotePhoto(raw, emptyCommentMap, currentUid));
+        }
+      }
+      const nextCursorMs = resolveNextCursorMs(
+        snap.docs,
+        photosCursorMs,
+        photosFullSync,
+        snap.metadata.fromCache
+      );
+      callbacks.onPhotosDelta({
+        upserts,
+        purgedIds,
+        isFullSync: photosFullSync,
+        nextCursorMs,
+      });
     },
     (err) => callbacks.onError?.(err)
   );
+
+  const commentsCursorMs = callbacks.cursors?.commentsMs;
+  const commentsFullSync = !(commentsCursorMs && commentsCursorMs > 0);
+  const commentsTarget = commentsFullSync
+    ? collection(db, 'spaces', spaceId, 'comments')
+    : query(
+        collection(db, 'spaces', spaceId, 'comments'),
+        where('serverUpdatedAt', '>', Timestamp.fromMillis(Math.max(0, commentsCursorMs - 1000)))
+      );
 
   const unsubComments = onSnapshot(
-    collection(db, 'spaces', spaceId, 'comments'),
+    commentsTarget,
     (snap) => {
-      latestComments = snap.docs.map((d) => {
+      const upserts: PhotoComment[] = [];
+      const purgedIds: string[] = [];
+      for (const d of snap.docs) {
         const raw = d.data() as Record<string, unknown>;
-        return {
-          id: String(raw.id ?? d.id),
-          photoId: String(raw.photoId ?? ''),
-          authorId: String(raw.authorId ?? ''),
-          authorName: String(raw.authorName ?? 'Anggota'),
-          text: String(raw.text ?? ''),
-          syncStatus: 'synced',
-          createdAt: String(raw.createdAt ?? new Date().toISOString()),
-        };
+        if (raw.purged === true) {
+          purgedIds.push(String(raw.id ?? d.id));
+        } else {
+          upserts.push({
+            id: String(raw.id ?? d.id),
+            photoId: String(raw.photoId ?? ''),
+            authorId: String(raw.authorId ?? ''),
+            authorName: String(raw.authorName ?? 'Anggota'),
+            text: String(raw.text ?? ''),
+            syncStatus: 'synced',
+            createdAt: String(raw.createdAt ?? new Date().toISOString()),
+          });
+        }
+      }
+      const nextCursorMs = resolveNextCursorMs(
+        snap.docs,
+        commentsCursorMs,
+        commentsFullSync,
+        snap.metadata.fromCache
+      );
+      callbacks.onCommentsDelta({
+        upserts,
+        purgedIds,
+        isFullSync: commentsFullSync,
+        nextCursorMs,
       });
-      emitMergedPhotos();
     },
     (err) => callbacks.onError?.(err)
   );
 
+  const datesCursorMs = callbacks.cursors?.datesMs;
+  const datesFullSync = !(datesCursorMs && datesCursorMs > 0);
+  const datesTarget = datesFullSync
+    ? collection(db, 'spaces', spaceId, 'dates')
+    : query(
+        collection(db, 'spaces', spaceId, 'dates'),
+        where('serverUpdatedAt', '>', Timestamp.fromMillis(Math.max(0, datesCursorMs - 1000)))
+      );
+
   const unsubDates = onSnapshot(
-    collection(db, 'spaces', spaceId, 'dates'),
+    datesTarget,
     (snap) => {
-      const dates: ImportantDate[] = snap.docs.map((d) => {
+      const upserts: ImportantDate[] = [];
+      const purgedIds: string[] = [];
+      for (const d of snap.docs) {
         const raw = d.data() as Record<string, unknown>;
-        return {
-          id: String(raw.id ?? d.id),
-          spaceId,
-          title: String(raw.title ?? ''),
-          dateIso: String(raw.dateIso ?? ''),
-          category: (raw.category as DateCategory) ?? 'Trip',
-          reminderEnabled: Boolean(raw.reminderEnabled),
-          notificationId: null,
-          autoBirthday: Boolean(raw.autoBirthday),
-          syncStatus: 'synced',
-          createdAt: String(raw.createdAt ?? new Date().toISOString()),
-          updatedAt: String(raw.updatedAt ?? new Date().toISOString()),
-        };
+        if (raw.purged === true) {
+          purgedIds.push(String(raw.id ?? d.id));
+        } else {
+          upserts.push({
+            id: String(raw.id ?? d.id),
+            spaceId,
+            title: String(raw.title ?? ''),
+            dateIso: String(raw.dateIso ?? ''),
+            category: (raw.category as DateCategory) ?? 'Trip',
+            reminderEnabled: Boolean(raw.reminderEnabled),
+            notificationId: null,
+            autoBirthday: Boolean(raw.autoBirthday),
+            syncStatus: 'synced',
+            createdAt: String(raw.createdAt ?? new Date().toISOString()),
+            updatedAt: String(raw.updatedAt ?? new Date().toISOString()),
+          });
+        }
+      }
+      const nextCursorMs = resolveNextCursorMs(
+        snap.docs,
+        datesCursorMs,
+        datesFullSync,
+        snap.metadata.fromCache
+      );
+      callbacks.onDatesDelta({
+        upserts,
+        purgedIds,
+        isFullSync: datesFullSync,
+        nextCursorMs,
       });
-      callbacks.onDates(dates);
     },
     (err) => callbacks.onError?.(err)
   );

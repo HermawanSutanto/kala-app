@@ -640,6 +640,38 @@ export const photoRepository = {
     }
   },
 
+  applyRemotePhotoDeltas(spaceId: string, upserts: PapPhoto[], purgedIds: string[]): string[] {
+    const db = getDatabase();
+    for (const rp of upserts) {
+      this.upsertRemotePhoto(rp);
+    }
+    const deletedLocalPaths: string[] = [];
+    for (const id of purgedIds) {
+      const existing = db.getFirstSync<{ local_path: string }>(
+        'SELECT local_path FROM pap_photos WHERE id = ? AND space_id = ?;',
+        [id, spaceId]
+      );
+      if (existing) {
+        db.runSync('DELETE FROM photo_comments WHERE photo_id = ?;', [id]);
+        db.runSync('DELETE FROM pap_photos WHERE id = ?;', [id]);
+        if (existing.local_path && existing.local_path.trim().length > 0) {
+          deletedLocalPaths.push(existing.local_path);
+        }
+      }
+    }
+    return deletedLocalPaths;
+  },
+
+  applyRemoteCommentDeltas(upserts: PhotoComment[], purgedIds: string[]): void {
+    const db = getDatabase();
+    for (const comment of upserts) {
+      this.upsertRemoteComment(comment);
+    }
+    for (const id of purgedIds) {
+      db.runSync('DELETE FROM photo_comments WHERE id = ?;', [id]);
+    }
+  },
+
   addComment(params: { photoId: string; authorId: string; authorName: string; text: string }): PhotoComment {
     const db = getDatabase();
     const comment: PhotoComment = {

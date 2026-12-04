@@ -303,6 +303,7 @@ export const spaceRepository = {
   deleteSpace(spaceId: string): void {
     const db = getDatabase();
     db.runSync('DELETE FROM spaces WHERE id = ?;', [spaceId]);
+    this.deletePreferencesByPrefix(`delta_cursor:${spaceId}:`);
   },
 
   getLocalUserName(): string {
@@ -323,6 +324,8 @@ export const spaceRepository = {
       DELETE FROM pap_photos;
       DELETE FROM spaces;
     `);
+    this.deletePreferencesByPrefix('delta_cursor:');
+    this.deletePreference('lastPushRegistrationSig');
   },
 
   getPreference(key: string): string | null {
@@ -340,5 +343,15 @@ export const spaceRepository = {
       'INSERT INTO app_preferences (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
       [key, value]
     );
+  },
+
+  deletePreference(key: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM app_preferences WHERE key = ?;', [key]);
+  },
+
+  deletePreferencesByPrefix(prefix: string): void {
+    const db = getDatabase();
+    db.runSync('DELETE FROM app_preferences WHERE key LIKE ?;', [`${prefix}%`]);
   },
 };

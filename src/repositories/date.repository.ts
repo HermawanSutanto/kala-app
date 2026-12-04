@@ -230,4 +230,29 @@ export const dateRepository = {
     }
     return { deletedNotificationIds };
   },
+
+  applyRemoteDateDeltas(
+    spaceId: string,
+    upserts: ImportantDate[],
+    purgedIds: string[]
+  ): { deletedNotificationIds: string[] } {
+    const db = getDatabase();
+    for (const rd of upserts) {
+      this.upsertRemoteDate(rd);
+    }
+    const deletedNotificationIds: string[] = [];
+    for (const id of purgedIds) {
+      const existing = db.getFirstSync<{ notification_id: string | null }>(
+        'SELECT notification_id FROM important_dates WHERE id = ? AND space_id = ?;',
+        [id, spaceId]
+      );
+      if (existing) {
+        db.runSync('DELETE FROM important_dates WHERE id = ?;', [id]);
+        if (existing.notification_id) {
+          deletedNotificationIds.push(existing.notification_id);
+        }
+      }
+    }
+    return { deletedNotificationIds };
+  },
 };

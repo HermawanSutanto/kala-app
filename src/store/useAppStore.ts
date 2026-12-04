@@ -299,7 +299,20 @@ const nowDate = new Date();
 let unsubAuth: (() => void) | null = null;
 let unsubSharedSpaces: (() => void) | null = null;
 const spaceContentUnsubs = new Map<string, () => void>();
-let registeredPushSignature = '';
+let cachedSessionPushToken: string | null = null;
+let pushRegistrationInFlight = false;
+
+function readDeltaCursorMs(spaceId: string, kind: 'photos' | 'comments' | 'dates'): number | null {
+  const raw = spaceRepository.getPreference(`delta_cursor:${spaceId}:${kind}`);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function saveDeltaCursorMs(spaceId: string, kind: 'photos' | 'comments' | 'dates', ms: number): void {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  spaceRepository.setPreference(`delta_cursor:${spaceId}:${kind}`, String(Math.floor(ms)));
+}
 
 function teardownCloudListeners(includeAuth = false): void {
   if (unsubSharedSpaces) {
@@ -308,7 +321,7 @@ function teardownCloudListeners(includeAuth = false): void {
   }
   spaceContentUnsubs.forEach((unsub) => unsub());
   spaceContentUnsubs.clear();
-  registeredPushSignature = '';
+  pushRegistrationInFlight = false;
   if (includeAuth && unsubAuth) {
     unsubAuth();
     unsubAuth = null;
@@ -566,24 +579,32 @@ export const useAppStore = create<AppState>((set, get) => ({
             });
 
             const remoteIds = new Set(remoteSpaces.map((s) => s.id));
-            if (remoteSpaces.length > 0) {
-              const pushSig = `${fbUser.uid}:${remoteSpaces.map((s) => s.id).sort().join(',')}`;
-              if (pushSig !== registeredPushSignature) {
-                registeredPushSignature = pushSig;
-                void registerExpoPushToken().then((pushToken) => {
-                  if (!pushToken) {
-                    registeredPushSignature = '';
-                    return;
-                  }
-                  void saveMemberPushTokenToCloud(
-                    fbUser.uid,
-                    remoteSpaces.map((s) => s.id),
-                    pushToken
-                  ).catch(() => {
-                    registeredPushSignature = '';
-                  });
+            if (remoteSpaces.length > 0 && !pushRegistrationInFlight) {
+              const sortedSpaceIds = remoteSpaces.map((s) => s.id).sort();
+              const persistedSig = spaceRepository.getPreference('lastPushRegistrationSig');
+              const resolveToken = cachedSessionPushToken
+                ? Promise.resolve(cachedSessionPushToken)
+                : registerExpoPushToken();
+
+              pushRegistrationInFlight = true;
+              void resolveToken
+                .then((pushToken) => {
+                  if (!pushToken) return;
+                  cachedSessionPushToken = pushToken;
+                  const nextSig = `${fbUser.uid}:${pushToken}:${sortedSpaceIds.join(',')}`;
+                  if (persistedSig === nextSig) return;
+                  return saveMemberPushTokenToCloud(fbUser.uid, sortedSpaceIds, pushToken).then(
+                    () => {
+                      spaceRepository.setPreference('lastPushRegistrationSig', nextSig);
+                    }
+                  );
+                })
+                .catch(() => {
+                  // Abaikan kegagalan sementara agar bisa dicoba ulang di sesi berikutnya
+                })
+                .finally(() => {
+                  pushRegistrationInFlight = false;
                 });
-              }
             }
             for (const [subSpaceId, unsub] of spaceContentUnsubs.entries()) {
               if (!remoteIds.has(subSpaceId)) {
@@ -595,12 +616,23 @@ export const useAppStore = create<AppState>((set, get) => ({
             for (const rSpace of remoteSpaces) {
               if (spaceContentUnsubs.has(rSpace.id)) continue;
               const unsubContent = subscribeSharedSpaceContent(rSpace.id, fbUser.uid, {
-                onPhotosAndComments: (remotePhotos, remoteComments) => {
-                  const deletedLocalPaths = photoRepository.reconcileRemotePhotosForSpace(
+                cursors: {
+                  photosMs: readDeltaCursorMs(rSpace.id, 'photos'),
+                  commentsMs: readDeltaCursorMs(rSpace.id, 'comments'),
+                  datesMs: readDeltaCursorMs(rSpace.id, 'dates'),
+                },
+                onPhotosDelta: ({ upserts, purgedIds, isFullSync, nextCursorMs }) => {
+                  const deletedFromReconcile = isFullSync
+                    ? photoRepository.reconcileRemotePhotosForSpace(rSpace.id, upserts)
+                    : [];
+                  const deletedFromPurge = photoRepository.applyRemotePhotoDeltas(
                     rSpace.id,
-                    remotePhotos
+                    isFullSync ? [] : upserts,
+                    purgedIds
                   );
-                  photoRepository.reconcileRemoteCommentsForSpace(rSpace.id, remoteComments);
+                  const deletedLocalPaths = [...deletedFromReconcile, ...deletedFromPurge];
+                  saveDeltaCursorMs(rSpace.id, 'photos', nextCursorMs);
+
                   const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
                   const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
                   const computedStreak = computeCurrentStreak(activePhotos.map((p) => p.dateKey));
@@ -651,14 +683,37 @@ export const useAppStore = create<AppState>((set, get) => ({
                     });
                   });
                 },
-                onDates: (remoteDates) => {
-                  const { deletedNotificationIds } = dateRepository.reconcileRemoteDatesForSpace(
+                onCommentsDelta: ({ upserts, purgedIds, isFullSync, nextCursorMs }) => {
+                  if (isFullSync) {
+                    photoRepository.reconcileRemoteCommentsForSpace(rSpace.id, upserts);
+                    photoRepository.applyRemoteCommentDeltas([], purgedIds);
+                  } else {
+                    photoRepository.applyRemoteCommentDeltas(upserts, purgedIds);
+                  }
+                  saveDeltaCursorMs(rSpace.id, 'comments', nextCursorMs);
+                  const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
+                  const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
+                  set((prev) => ({
+                    photosBySpace: { ...prev.photosBySpace, [rSpace.id]: activePhotos },
+                    trashedBySpace: { ...prev.trashedBySpace, [rSpace.id]: trashedPhotos },
+                  }));
+                },
+                onDatesDelta: ({ upserts, purgedIds, isFullSync, nextCursorMs }) => {
+                  const reconciled = isFullSync
+                    ? dateRepository.reconcileRemoteDatesForSpace(rSpace.id, upserts)
+                    : { deletedNotificationIds: [] };
+                  const purged = dateRepository.applyRemoteDateDeltas(
                     rSpace.id,
-                    remoteDates
+                    isFullSync ? [] : upserts,
+                    purgedIds
                   );
-                  for (const notifId of deletedNotificationIds) {
+                  for (const notifId of [
+                    ...reconciled.deletedNotificationIds,
+                    ...purged.deletedNotificationIds,
+                  ]) {
                     void cancelScheduledReminder(notifId);
                   }
+                  saveDeltaCursorMs(rSpace.id, 'dates', nextCursorMs);
                   const refreshedDates = dateRepository.getDatesBySpace(rSpace.id);
                   set((prev) => ({
                     datesBySpace: { ...prev.datesBySpace, [rSpace.id]: refreshedDates },
@@ -2294,6 +2349,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ authLoading: true });
     try {
       teardownCloudListeners(false);
+      cachedSessionPushToken = null;
+      spaceRepository.deletePreference('lastPushRegistrationSig');
       await signOutGoogleAccount();
       set({ authUser: null, syncState: 'idle', syncMessage: null });
       get().showToast('Keluar dari akun Google. Data lokal tetap aman');
