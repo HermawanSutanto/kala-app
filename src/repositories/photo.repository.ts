@@ -348,10 +348,19 @@ export const photoRepository = {
     const existing = db.getFirstSync<{
       local_path: string;
       local_media_version: number | null;
+      sync_status: string;
       updated_at: string;
-    }>('SELECT local_path, local_media_version, updated_at FROM pap_photos WHERE id = ?;', [
+    }>('SELECT local_path, local_media_version, sync_status, updated_at FROM pap_photos WHERE id = ?;', [
       remote.id,
     ]);
+
+    if (
+      existing &&
+      ((existing.sync_status === 'pending_sync' && existing.updated_at >= remote.updatedAt) ||
+        existing.updated_at > remote.updatedAt)
+    ) {
+      return;
+    }
 
     if (!existing) {
       db.runSync(
@@ -584,6 +593,31 @@ export const photoRepository = {
     }
 
     return { updatedPhotos, updatedComments };
+  },
+
+  reconcileRemotePhotosForSpace(spaceId: string, remotePhotos: PapPhoto[]): string[] {
+    const db = getDatabase();
+    for (const rp of remotePhotos) {
+      this.upsertRemotePhoto(rp);
+    }
+    const remoteIds = new Set(remotePhotos.map((p) => p.id));
+    const localSyncedPhotos = db.getAllSync<{ id: string; local_path: string }>(
+      `SELECT id, local_path
+       FROM pap_photos
+       WHERE space_id = ? AND sync_status = 'synced';`,
+      [spaceId]
+    );
+    const deletedLocalPaths: string[] = [];
+    for (const row of localSyncedPhotos) {
+      if (!remoteIds.has(row.id)) {
+        db.runSync('DELETE FROM photo_comments WHERE photo_id = ?;', [row.id]);
+        db.runSync('DELETE FROM pap_photos WHERE id = ?;', [row.id]);
+        if (row.local_path && row.local_path.trim().length > 0) {
+          deletedLocalPaths.push(row.local_path);
+        }
+      }
+    }
+    return deletedLocalPaths;
   },
 
   reconcileRemoteCommentsForSpace(spaceId: string, remoteComments: PhotoComment[]): void {

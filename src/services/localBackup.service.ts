@@ -127,11 +127,13 @@ export async function importLocalBackupFile(): Promise<{
   for (const photo of data.photos) {
     const ext = photo.qualityMode === 'hd_original' ? 'jpg' : 'webp';
     const relativePath = `photos/${photo.spaceId}/${photo.id}.${ext}`;
+    let restoredLocalPath = '';
     if (photo.imageBase64) {
       await ensurePhotoDir(photo.spaceId);
       await FileSystem.writeAsStringAsync(resolvePhotoUri(relativePath), photo.imageBase64, {
         encoding: FileSystem.EncodingType.Base64,
       });
+      restoredLocalPath = relativePath;
     }
 
     const { imageBase64: _ignore, ...rest } = photo;
@@ -143,7 +145,8 @@ export async function importLocalBackupFile(): Promise<{
       faceCount: rest.faceCount ?? 0,
       smileScore: rest.smileScore ?? 0,
       moodTag: rest.moodTag ?? null,
-      localPath: relativePath,
+      localPath: restoredLocalPath,
+      localMediaVersion: restoredLocalPath ? 1 : 0,
       remoteUrl: null,
       sticker: rest.sticker ?? null,
       deletedAt: rest.deletedAt ?? null,

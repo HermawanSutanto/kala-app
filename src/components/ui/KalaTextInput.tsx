@@ -25,6 +25,12 @@ export function KalaTextInput({
     };
   }, [inputId]);
 
+  useEffect(() => {
+    if (typeof value === 'string') {
+      useInputPreviewStore.getState().updateFocusedValue(inputId, value);
+    }
+  }, [inputId, value]);
+
   return (
     <TextInput
       {...rest}

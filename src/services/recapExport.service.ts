@@ -40,10 +40,15 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function hasLocalPhotoFile(photo: PapPhoto): boolean {
+  return Boolean(photo.localPath && photo.localPath.trim().length > 0);
+}
+
 function selectRecapPhotos(spacePhotos: PapPhoto[], year: number, month: number): PapPhoto[] {
+  const available = spacePhotos.filter(hasLocalPhotoFile);
   const prefix = getMonthPrefix(year, month);
-  const monthPhotos = spacePhotos.filter((p) => p.dateKey.startsWith(prefix));
-  const base = monthPhotos.length > 0 ? monthPhotos : spacePhotos;
+  const monthPhotos = available.filter((p) => p.dateKey.startsWith(prefix));
+  const base = monthPhotos.length > 0 ? monthPhotos : available;
   return [...base].sort((a, b) => scorePhotoForRecap(b) - scorePhotoForRecap(a));
 }
 
@@ -69,6 +74,9 @@ export async function saveCollagePosterToGallery(
   params: CollageExportParams
 ): Promise<{ ok: boolean; reason?: string }> {
   const ranked = selectRecapPhotos(params.photos, params.year, params.month).slice(0, 6);
+  if (ranked.length === 0) {
+    return { ok: false, reason: 'Belum ada foto lokal yang siap diekspor. Tunggu unduhan selesai.' };
+  }
   const theme = getSpaceThemePreset(params.space.themeId);
   const monthLabel = formatMonthYearLabel(params.year, params.month);
 
@@ -110,6 +118,9 @@ export async function shareCollagePoster(
   }
 
   const ranked = selectRecapPhotos(params.photos, params.year, params.month).slice(0, 6);
+  if (ranked.length === 0) {
+    return { ok: false, reason: 'Belum ada foto lokal yang siap diekspor. Tunggu unduhan selesai.' };
+  }
   const theme = getSpaceThemePreset(params.space.themeId);
   const monthLabel = formatMonthYearLabel(params.year, params.month);
 
@@ -153,6 +164,9 @@ export interface PolaroidCardParams {
 export async function savePhotoCardToGallery(
   params: PolaroidCardParams
 ): Promise<{ ok: boolean; reason?: string }> {
+  if (!hasLocalPhotoFile(params.photo)) {
+    return { ok: false, reason: 'Foto masih diunduh, tunggu sebentar lalu coba lagi.' };
+  }
   const theme = getSpaceThemePreset(params.space.themeId);
 
   if (Platform.OS === 'android' && nativeExport?.renderPolaroidCard) {
@@ -183,6 +197,9 @@ export async function savePhotoCardToGallery(
 export async function sharePhotoCardImage(
   params: PolaroidCardParams
 ): Promise<{ ok: boolean; reason?: string }> {
+  if (!hasLocalPhotoFile(params.photo)) {
+    return { ok: false, reason: 'Foto masih diunduh, tunggu sebentar lalu coba lagi.' };
+  }
   const canShare = await Sharing.isAvailableAsync();
   if (!canShare) {
     return { ok: false, reason: 'Fitur berbagi tidak tersedia di perangkat ini.' };
@@ -223,9 +240,10 @@ export async function exportMonthlyCalendarPdf(params: {
   month: number;
   photos: PapPhoto[];
 }): Promise<void> {
+  const availablePhotos = params.photos.filter(hasLocalPhotoFile);
   const prefix = getMonthPrefix(params.year, params.month);
-  const exactMonth = params.photos.filter((p) => p.dateKey.startsWith(prefix));
-  const selectedPhotos = (exactMonth.length > 0 ? exactMonth : params.photos).sort((a, b) =>
+  const exactMonth = availablePhotos.filter((p) => p.dateKey.startsWith(prefix));
+  const selectedPhotos = (exactMonth.length > 0 ? exactMonth : availablePhotos).sort((a, b) =>
     a.dateKey.localeCompare(b.dateKey)
   );
 

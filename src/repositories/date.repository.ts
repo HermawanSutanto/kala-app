@@ -162,6 +162,19 @@ export const dateRepository = {
 
   upsertRemoteDate(item: ImportantDate): void {
     const db = getDatabase();
+    const existing = db.getFirstSync<{
+      sync_status: string;
+      updated_at: string;
+    }>('SELECT sync_status, updated_at FROM important_dates WHERE id = ?;', [item.id]);
+
+    if (
+      existing &&
+      ((existing.sync_status === 'pending_sync' && existing.updated_at >= item.updatedAt) ||
+        existing.updated_at > item.updatedAt)
+    ) {
+      return;
+    }
+
     db.runSync(
       `INSERT INTO important_dates (
         id, space_id, title, date_iso, category,
@@ -189,5 +202,32 @@ export const dateRepository = {
         item.updatedAt,
       ]
     );
+  },
+
+  reconcileRemoteDatesForSpace(
+    spaceId: string,
+    remoteDates: ImportantDate[]
+  ): { deletedNotificationIds: string[] } {
+    const db = getDatabase();
+    for (const rd of remoteDates) {
+      this.upsertRemoteDate(rd);
+    }
+    const remoteIds = new Set(remoteDates.map((d) => d.id));
+    const localSyncedDates = db.getAllSync<{ id: string; notification_id: string | null }>(
+      `SELECT id, notification_id
+       FROM important_dates
+       WHERE space_id = ? AND sync_status = 'synced';`,
+      [spaceId]
+    );
+    const deletedNotificationIds: string[] = [];
+    for (const row of localSyncedDates) {
+      if (!remoteIds.has(row.id)) {
+        db.runSync('DELETE FROM important_dates WHERE id = ?;', [row.id]);
+        if (row.notification_id) {
+          deletedNotificationIds.push(row.notification_id);
+        }
+      }
+    }
+    return { deletedNotificationIds };
   },
 };

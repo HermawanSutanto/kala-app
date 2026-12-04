@@ -16,6 +16,7 @@ import {
   calculateLocalPhotosStorageBytes,
   copyBundledSampleToLocal,
   deleteAllLocalPhotos,
+  deleteLocalPhoto,
   deleteSpacePhotoDir,
   saveProcessedPhoto,
 } from '@/services/fileStorage.service';
@@ -52,6 +53,7 @@ import {
 import { setHapticsEnabled, triggerHaptic } from '@/utils/haptics.utils';
 import { generateUuid } from '@/utils/id.utils';
 import {
+  computeCurrentStreak,
   computeNextStreakAfterAdd,
   computeNextStreakAfterDelete,
 } from '@/utils/streak.utils';
@@ -566,13 +568,25 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (spaceContentUnsubs.has(rSpace.id)) continue;
               const unsubContent = subscribeSharedSpaceContent(rSpace.id, fbUser.uid, {
                 onPhotosAndComments: (remotePhotos, remoteComments) => {
-                  for (const rp of remotePhotos) {
-                    photoRepository.upsertRemotePhoto(rp);
-                  }
+                  const deletedLocalPaths = photoRepository.reconcileRemotePhotosForSpace(
+                    rSpace.id,
+                    remotePhotos
+                  );
                   photoRepository.reconcileRemoteCommentsForSpace(rSpace.id, remoteComments);
                   const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
                   const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
+                  const computedStreak = computeCurrentStreak(activePhotos.map((p) => p.dateKey));
+                  const currentSpace = spaceRepository
+                    .getAllSpaces()
+                    .find((sp) => sp.id === rSpace.id);
+                  let updatedSpaces: Space[] | null = null;
+                  if (currentSpace && currentSpace.streakDays !== computedStreak) {
+                    spaceRepository.updateStreak(rSpace.id, computedStreak);
+                    updatedSpaces = spaceRepository.getAllSpaces();
+                  }
+
                   set((prev) => ({
+                    ...(updatedSpaces ? { spaces: updatedSpaces } : {}),
                     photosBySpace: { ...prev.photosBySpace, [rSpace.id]: activePhotos },
                     trashedBySpace: { ...prev.trashedBySpace, [rSpace.id]: trashedPhotos },
                     onThisDayBySpace: {
@@ -580,6 +594,12 @@ export const useAppStore = create<AppState>((set, get) => ({
                       [rSpace.id]: photoRepository.getOnThisDayMemory(rSpace.id),
                     },
                   }));
+
+                  if (deletedLocalPaths.length > 0) {
+                    void Promise.all(deletedLocalPaths.map((p) => deleteLocalPhoto(p)))
+                      .then(() => calculateLocalPhotosStorageBytes())
+                      .then((bytes) => set({ storageBytes: bytes }));
+                  }
 
                   void syncMissingOrUpdatedMediaForSpace(rSpace, activePhotos, () => {
                     const updatedPhotos = photoRepository.getPhotosBySpace(rSpace.id);
@@ -604,8 +624,12 @@ export const useAppStore = create<AppState>((set, get) => ({
                   });
                 },
                 onDates: (remoteDates) => {
-                  for (const rd of remoteDates) {
-                    dateRepository.upsertRemoteDate(rd);
+                  const { deletedNotificationIds } = dateRepository.reconcileRemoteDatesForSpace(
+                    rSpace.id,
+                    remoteDates
+                  );
+                  for (const notifId of deletedNotificationIds) {
+                    void cancelScheduledReminder(notifId);
                   }
                   const refreshedDates = dateRepository.getDatesBySpace(rSpace.id);
                   set((prev) => ({
