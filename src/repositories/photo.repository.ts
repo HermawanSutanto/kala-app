@@ -2,6 +2,7 @@ import { getDatabase } from '@/db/database';
 import { deleteLocalPhoto } from '@/services/fileStorage.service';
 import { formatIndonesianDate, getTodayDateKey } from '@/utils/date.utils';
 import { generateUuid } from '@/utils/id.utils';
+import { isItemOwnedByCurrentUser } from '@/utils/sync.utils';
 import type {
   OnThisDayMemory,
   PapMoodTag,
@@ -498,15 +499,15 @@ export const photoRepository = {
   renameLocalUserAcrossAllSpaces(params: {
     oldName: string;
     newName: string;
-    userIds: string[];
+    ownedUserIds: Set<string>;
+    otherMemberIds: Set<string>;
+    sharedSpaceIds: Set<string>;
   }): {
     updatedPhotos: { id: string; spaceId: string }[];
-    updatedComments: { id: string; photoId: string; spaceId: string }[];
+    updatedComments: { comment: PhotoComment; spaceId: string }[];
   } {
     const db = getDatabase();
     const now = new Date().toISOString();
-    const idsSet = new Set(params.userIds.filter((id) => id.trim().length > 0));
-    const oldClean = params.oldName.trim();
 
     const allPhotos = db.getAllSync<{
       id: string;
@@ -517,15 +518,22 @@ export const photoRepository = {
 
     const updatedPhotos: { id: string; spaceId: string }[] = [];
     for (const row of allPhotos) {
-      if (idsSet.has(row.sender_id) || (oldClean.length > 0 && row.sender_name === oldClean)) {
-        if (row.sender_name !== params.newName) {
-          db.runSync('UPDATE pap_photos SET sender_name = ?, updated_at = ? WHERE id = ?;', [
-            params.newName,
-            now,
-            row.id,
-          ]);
-          updatedPhotos.push({ id: row.id, spaceId: row.space_id });
-        }
+      const owned = isItemOwnedByCurrentUser({
+        authorId: row.sender_id,
+        authorName: row.sender_name,
+        spaceId: row.space_id,
+        oldName: params.oldName,
+        ownedUserIds: params.ownedUserIds,
+        otherMemberIds: params.otherMemberIds,
+        sharedSpaceIds: params.sharedSpaceIds,
+      });
+      if (owned && row.sender_name !== params.newName) {
+        db.runSync('UPDATE pap_photos SET sender_name = ?, updated_at = ? WHERE id = ?;', [
+          params.newName,
+          now,
+          row.id,
+        ]);
+        updatedPhotos.push({ id: row.id, spaceId: row.space_id });
       }
     }
 
@@ -534,31 +542,68 @@ export const photoRepository = {
       photo_id: string;
       author_id: string;
       author_name: string;
+      text: string;
+      sync_status: string;
+      created_at: string;
       space_id: string;
     }>(
-      `SELECT c.id, c.photo_id, c.author_id, c.author_name, p.space_id
+      `SELECT c.id, c.photo_id, c.author_id, c.author_name, c.text, c.sync_status, c.created_at, p.space_id
        FROM photo_comments c
        INNER JOIN pap_photos p ON p.id = c.photo_id;`
     );
 
-    const updatedComments: { id: string; photoId: string; spaceId: string }[] = [];
+    const updatedComments: { comment: PhotoComment; spaceId: string }[] = [];
     for (const row of allComments) {
-      if (idsSet.has(row.author_id) || (oldClean.length > 0 && row.author_name === oldClean)) {
-        if (row.author_name !== params.newName) {
-          db.runSync('UPDATE photo_comments SET author_name = ? WHERE id = ?;', [
-            params.newName,
-            row.id,
-          ]);
-          updatedComments.push({
+      const owned = isItemOwnedByCurrentUser({
+        authorId: row.author_id,
+        authorName: row.author_name,
+        spaceId: row.space_id,
+        oldName: params.oldName,
+        ownedUserIds: params.ownedUserIds,
+        otherMemberIds: params.otherMemberIds,
+        sharedSpaceIds: params.sharedSpaceIds,
+      });
+      if (owned && row.author_name !== params.newName) {
+        db.runSync('UPDATE photo_comments SET author_name = ? WHERE id = ?;', [
+          params.newName,
+          row.id,
+        ]);
+        updatedComments.push({
+          spaceId: row.space_id,
+          comment: {
             id: row.id,
             photoId: row.photo_id,
-            spaceId: row.space_id,
-          });
-        }
+            authorId: row.author_id,
+            authorName: params.newName,
+            text: row.text,
+            syncStatus: row.sync_status as SyncStatus,
+            createdAt: row.created_at,
+          },
+        });
       }
     }
 
     return { updatedPhotos, updatedComments };
+  },
+
+  reconcileRemoteCommentsForSpace(spaceId: string, remoteComments: PhotoComment[]): void {
+    const db = getDatabase();
+    for (const comment of remoteComments) {
+      this.upsertRemoteComment(comment);
+    }
+    const remoteIds = new Set(remoteComments.map((c) => c.id));
+    const localSyncedComments = db.getAllSync<{ id: string }>(
+      `SELECT c.id
+       FROM photo_comments c
+       INNER JOIN pap_photos p ON p.id = c.photo_id
+       WHERE p.space_id = ? AND c.sync_status = 'synced';`,
+      [spaceId]
+    );
+    for (const row of localSyncedComments) {
+      if (!remoteIds.has(row.id)) {
+        db.runSync('DELETE FROM photo_comments WHERE id = ?;', [row.id]);
+      }
+    }
   },
 
   addComment(params: { photoId: string; authorId: string; authorName: string; text: string }): PhotoComment {

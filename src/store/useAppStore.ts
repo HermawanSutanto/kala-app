@@ -10,7 +10,7 @@ import {
   signInWithGoogleAccount,
   signOutGoogleAccount,
   subscribeAuthState,
-  upsertUserProfileInCloud,
+  updateAuthDisplayNameInCloud,
 } from '@/services/auth.service';
 import {
   calculateLocalPhotosStorageBytes,
@@ -57,6 +57,7 @@ import {
 } from '@/utils/streak.utils';
 import {
   aggregateReactionsFromMap,
+  collectUserOwnershipSets,
   shouldSyncSpaceToCloud,
 } from '@/utils/sync.utils';
 import type {
@@ -509,10 +510,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!unsubAuth) {
       unsubAuth = subscribeAuthState((fbUser) => {
         teardownCloudListeners(false);
-        set({ authUser: fbUser });
-        if (!fbUser) return;
+        if (!fbUser) {
+          set({ authUser: null });
+          return;
+        }
 
-        if (get().localUserName === 'Kamu' && fbUser.displayName) {
+        const currentLocalName = get().localUserName;
+        const effectiveProfile =
+          currentLocalName && currentLocalName !== 'Kamu'
+            ? { ...fbUser, displayName: currentLocalName }
+            : fbUser;
+        set({ authUser: effectiveProfile });
+
+        if (currentLocalName === 'Kamu' && fbUser.displayName) {
           spaceRepository.setLocalUserName(fbUser.displayName);
           set({ localUserName: fbUser.displayName });
         }
@@ -559,9 +569,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   for (const rp of remotePhotos) {
                     photoRepository.upsertRemotePhoto(rp);
                   }
-                  for (const rc of remoteComments) {
-                    photoRepository.upsertRemoteComment(rc);
-                  }
+                  photoRepository.reconcileRemoteCommentsForSpace(rSpace.id, remoteComments);
                   const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
                   const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
                   set((prev) => ({
@@ -856,12 +864,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     spaceRepository.setLocalUserName(trimmed);
 
-    const userIds = Array.from(
-      new Set([
-        'local-user',
-        ...(authUser ? [authUser.uid] : []),
-        ...state.spaces.map((sp) => sp.members[0]?.id).filter((id): id is string => Boolean(id)),
-      ])
+    const { ownedUserIds, otherMemberIds, sharedSpaceIds } = collectUserOwnershipSets(
+      state.spaces,
+      authUser?.uid ?? null
     );
 
     const updatedSpaceIds = new Set<string>();
@@ -870,8 +875,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextMembers = sp.members.map((m, idx) => {
         const isCurrentUser =
           (authUser && m.id === authUser.uid) ||
-          m.id === 'local-user' ||
-          (idx === 0 && (m.name === oldName || m.name === 'Kamu'));
+          (!sp.isShared &&
+            (m.id === 'local-user' || (idx === 0 && (m.name === oldName || m.name === 'Kamu'))));
         if (isCurrentUser && m.name !== trimmed) {
           changedMember = true;
           return { ...m, name: trimmed };
@@ -887,7 +892,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { updatedPhotos, updatedComments } = photoRepository.renameLocalUserAcrossAllSpaces({
       oldName,
       newName: trimmed,
-      userIds,
+      ownedUserIds,
+      otherMemberIds,
+      sharedSpaceIds,
     });
     const updatedAutoDates = dateRepository.renameAutoBirthdayTitle(oldName, trimmed);
 
@@ -903,7 +910,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const nextAuthUser = authUser ? { ...authUser, displayName: trimmed } : null;
     if (nextAuthUser) {
-      void upsertUserProfileInCloud(nextAuthUser);
+      void updateAuthDisplayNameInCloud(nextAuthUser);
       for (const sp of refreshedSpaces) {
         if (!shouldSyncSpaceToCloud(sp)) continue;
         if (updatedSpaceIds.has(sp.id)) {
@@ -929,17 +936,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       for (const c of updatedComments) {
         const sp = refreshedSpaces.find((s) => s.id === c.spaceId);
         if (sp && shouldSyncSpaceToCloud(sp)) {
-          const photo = (photosBySpace[c.spaceId] ?? []).find((p) => p.id === c.photoId);
-          const commentObj = photo?.comments.find((cm) => cm.id === c.id);
-          if (commentObj) {
-            syncQueueRepository.enqueue({
-              entityType: 'comment',
-              entityId: c.id,
-              spaceId: c.spaceId,
-              operation: 'upsert',
-              payload: commentObj,
-            });
-          }
+          syncQueueRepository.enqueue({
+            entityType: 'comment',
+            entityId: c.comment.id,
+            spaceId: c.spaceId,
+            operation: 'upsert',
+            payload: c.comment,
+          });
         }
       }
       for (const d of updatedAutoDates) {
@@ -969,6 +972,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       photosBySpace,
       trashedBySpace,
       datesBySpace,
+      archiveSenderFilter:
+        state.archiveSenderFilter === oldName ? trimmed : state.archiveSenderFilter,
       pendingSyncCount: syncQueueRepository.getPendingCount(),
     });
 
@@ -1031,16 +1036,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       a.dateIso.localeCompare(b.dateIso)
     );
 
-    const ownerMember = cleaned[0];
-    if (
-      ownerMember &&
-      ((state.authUser && ownerMember.id === state.authUser.uid) ||
-        ownerMember.id === space.members[0]?.id) &&
-      ownerMember.name !== state.localUserName
-    ) {
-      spaceRepository.setLocalUserName(ownerMember.name);
-      set({ localUserName: ownerMember.name });
-    }
+    const myMember = state.authUser
+      ? cleaned.find((m) => m.id === state.authUser?.uid)
+      : !space.isShared
+        ? cleaned[0]
+        : undefined;
+    const renamedSelfName =
+      myMember && myMember.name !== state.localUserName ? myMember.name : null;
 
     set((prev) => {
       const spaces = prev.spaces.map((s) =>
@@ -1072,7 +1074,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
     }
-    get().showToast('Daftar anggota & ulang tahun otomatis diperbarui');
+    if (renamedSelfName) {
+      get().setLocalUserName(renamedSelfName);
+    } else {
+      get().showToast('Daftar anggota & ulang tahun otomatis diperbarui');
+    }
   },
 
   resetDemoDataToFreshSpace: async () => {
@@ -1885,7 +1891,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteComment: (photoId, commentId) => {
-    const { activeSpaceId, photosBySpace } = get();
+    const { activeSpaceId, photosBySpace, spaces, authUser } = get();
     const targetSpaceId = findPhotoSpaceId(photosBySpace, activeSpaceId, photoId);
     photoRepository.deleteComment(commentId);
     set((state) => ({
@@ -1898,6 +1904,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       },
     }));
+    const space = spaces.find((s) => s.id === targetSpaceId);
+    if (space && shouldSyncSpaceToCloud(space) && authUser) {
+      syncQueueRepository.enqueue({
+        entityType: 'comment',
+        entityId: commentId,
+        spaceId: targetSpaceId,
+        operation: 'delete',
+      });
+      set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
+      void get().triggerCloudSync();
+    }
     get().showToast('Komentar dihapus');
   },
 

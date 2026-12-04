@@ -1,6 +1,8 @@
 import {
   aggregateReactionsFromMap,
+  collectUserOwnershipSets,
   generateInviteCode,
+  isItemOwnedByCurrentUser,
   needsMediaDownload,
   normalizeInviteCode,
   shouldSyncSpaceToCloud,
@@ -91,5 +93,88 @@ describe('sync.utils', () => {
     expect(code).toMatch(/^KALA-[A-Z0-9]{6}$/);
     expect(normalizeInviteCode('  kala-ab23cd ')).toBe('KALA-AB23CD');
     expect(normalizeInviteCode('kala://invite/kala-9x4m2p')).toBe('KALA-9X4M2P');
+  });
+
+  test('collectUserOwnershipSets and isItemOwnedByCurrentUser protect partner comments in shared spaces', () => {
+    const { ownedUserIds, otherMemberIds, sharedSpaceIds } = collectUserOwnershipSets(
+      [
+        {
+          id: 'local-1',
+          type: 'personal',
+          isShared: false,
+          ownerUid: null,
+          members: [{ id: 'local-owner-uuid', name: 'Raka', role: 'Pemilik' }],
+        },
+        {
+          id: 'shared-joined',
+          type: 'couple',
+          isShared: true,
+          ownerUid: 'partner-uid',
+          members: [
+            { id: 'partner-uid', name: 'Dina', role: 'Pemilik' },
+            { id: 'my-uid', name: 'Raka', role: 'Pasangan' },
+          ],
+        },
+      ],
+      'my-uid'
+    );
+
+    expect(ownedUserIds.has('my-uid')).toBe(true);
+    expect(ownedUserIds.has('local-owner-uuid')).toBe(true);
+    expect(ownedUserIds.has('partner-uid')).toBe(false);
+    expect(otherMemberIds.has('partner-uid')).toBe(true);
+    expect(sharedSpaceIds.has('shared-joined')).toBe(true);
+
+    // Partner's comment in joined shared space MUST NOT be overwritten even on name collision
+    expect(
+      isItemOwnedByCurrentUser({
+        authorId: 'partner-uid',
+        authorName: 'Kamu',
+        spaceId: 'shared-joined',
+        oldName: 'Kamu',
+        ownedUserIds,
+        otherMemberIds,
+        sharedSpaceIds,
+      })
+    ).toBe(false);
+
+    // Unknown ID with same name in shared space MUST NOT be overwritten
+    expect(
+      isItemOwnedByCurrentUser({
+        authorId: 'someone-else',
+        authorName: 'Kamu',
+        spaceId: 'shared-joined',
+        oldName: 'Kamu',
+        ownedUserIds,
+        otherMemberIds,
+        sharedSpaceIds,
+      })
+    ).toBe(false);
+
+    // Current user's own comment in shared space IS updated
+    expect(
+      isItemOwnedByCurrentUser({
+        authorId: 'my-uid',
+        authorName: 'Kamu',
+        spaceId: 'shared-joined',
+        oldName: 'Kamu',
+        ownedUserIds,
+        otherMemberIds,
+        sharedSpaceIds,
+      })
+    ).toBe(true);
+
+    // Seeded local unshared comment with oldName IS updated
+    expect(
+      isItemOwnedByCurrentUser({
+        authorId: 'random-seed-comment-id',
+        authorName: 'Kamu',
+        spaceId: 'local-1',
+        oldName: 'Kamu',
+        ownedUserIds,
+        otherMemberIds,
+        sharedSpaceIds,
+      })
+    ).toBe(true);
   });
 });

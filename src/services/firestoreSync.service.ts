@@ -361,6 +361,12 @@ export async function pushCommentToCloud(spaceId: string, comment: PhotoComment)
   );
 }
 
+export async function deleteCommentFromCloud(spaceId: string, commentId: string): Promise<void> {
+  if (!isFirebaseConfigured()) return;
+  const db = getFirebaseDb();
+  await deleteDoc(doc(db, 'spaces', spaceId, 'comments', commentId));
+}
+
 export async function deletePhotoDocFromCloud(spaceId: string, photoId: string): Promise<void> {
   if (!isFirebaseConfigured()) return;
   const db = getFirebaseDb();

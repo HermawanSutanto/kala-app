@@ -334,31 +334,36 @@ export default function SpaceScreen() {
             <Pencil size={15} color={colors.tertiary} />
           </Pressable>
 
-          {activeSpace.members.slice(0, 3).map((m, idx) => (
-            <View
-              key={m.id}
-              style={[
-                styles.row,
-                idx < Math.min(activeSpace.members.length, 3) - 1 && {
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.separator,
-                },
-              ]}
-            >
-              <View style={styles.rowTexts}>
-                <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
-                  {idx === 0 ? localUserName : m.name}
-                </Text>
-                <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
-                  {m.role}
-                  {m.birthdayLabel ? ` · Ulang tahun ${m.birthdayLabel}` : ''}
+          {activeSpace.members.slice(0, 3).map((m, idx) => {
+            const isSelf =
+              (authUser && m.id === authUser.uid) || (!activeSpace.isShared && idx === 0);
+            return (
+              <View
+                key={m.id}
+                style={[
+                  styles.row,
+                  idx < Math.min(activeSpace.members.length, 3) - 1 && {
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.separator,
+                  },
+                ]}
+              >
+                <View style={styles.rowTexts}>
+                  <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                    {m.name}
+                    {isSelf ? ' (Kamu)' : ''}
+                  </Text>
+                  <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                    {m.role}
+                    {m.birthdayLabel ? ` · Ulang tahun ${m.birthdayLabel}` : ''}
+                  </Text>
+                </View>
+                <Text style={[styles.tagText, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
+                  {activeSpace.isShared ? 'Cloud' : 'Lokal'}
                 </Text>
               </View>
-              <Text style={[styles.tagText, { color: colors.secondary, fontFamily: fonts.semiBold }]}>
-                Lokal
-              </Text>
-            </View>
-          ))}
+            );
+          })}
           {activeSpace.members.length > 3 ? (
             <View style={[styles.row, { borderTopWidth: 1, borderTopColor: colors.separator }]}>
               <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>

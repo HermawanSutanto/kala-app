@@ -9,6 +9,7 @@ import {
   isR2WorkerConfigured,
 } from '@/services/firebase.service';
 import {
+  deleteCommentFromCloud,
   deleteDateFromCloud,
   deletePhotoDocFromCloud,
   ensureSpaceInviteCode,
@@ -160,6 +161,12 @@ export async function processSyncQueue(authUser: AuthUserProfile | null): Promis
         }
 
         if (item.entityType === 'comment') {
+          if (item.operation === 'delete') {
+            await deleteCommentFromCloud(item.spaceId, item.entityId);
+            syncQueueRepository.remove(item.id);
+            processed += 1;
+            continue;
+          }
           if (!item.payloadJson) {
             syncQueueRepository.remove(item.id);
             continue;

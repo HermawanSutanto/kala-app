@@ -4,6 +4,7 @@ import {
   onAuthStateChanged,
   signInWithCredential,
   signOut as firebaseSignOut,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
@@ -40,6 +41,19 @@ function mapFirebaseUser(user: FirebaseUser): AuthUserProfile {
     displayName: user.displayName?.trim() || user.email?.split('@')[0] || 'Pengguna Kala',
     photoUrl: user.photoURL ?? null,
   };
+}
+
+export async function updateAuthDisplayNameInCloud(profile: AuthUserProfile): Promise<void> {
+  if (!isFirebaseConfigured()) return;
+  try {
+    const current = getFirebaseAuth().currentUser;
+    if (current && current.uid === profile.uid && current.displayName !== profile.displayName) {
+      await updateProfile(current, { displayName: profile.displayName });
+    }
+  } catch {
+    // Tetap lanjut memperbarui Firestore profile
+  }
+  await upsertUserProfileInCloud(profile);
 }
 
 export async function upsertUserProfileInCloud(profile: AuthUserProfile): Promise<void> {
