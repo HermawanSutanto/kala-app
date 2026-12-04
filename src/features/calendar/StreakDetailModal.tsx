@@ -169,8 +169,8 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   flameStage: {
-    width: 102,
-    height: 102,
+    width: 118,
+    height: 118,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',

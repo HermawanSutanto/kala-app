@@ -5,6 +5,15 @@ export type ReactionEmoji = '❤️' | '😂' | '🔥' | '🥹';
 export type DateCategory = 'Trip' | 'Anniversary' | 'Ulang Tahun' | 'Inside Joke' | 'Keluarga';
 export type SyncStatus = 'local_only' | 'pending_sync' | 'synced' | 'failed';
 export type AppTabKey = 'calendar' | 'archive' | 'dates' | 'space';
+export type CalendarCharacterId =
+  | 'none'
+  | 'ghost'
+  | 'kuyang'
+  | 'santa'
+  | 'astronaut'
+  | 'cat'
+  | 'frog'
+  | 'snowman';
 export type ArchiveViewMode = 'grid' | 'map';
 export type ArchiveFaceFilter = 'all' | 'with_faces' | 'couple_group' | 'smiles';
 export type PapMoodTag = 'bahagia' | 'tenang' | 'seru' | 'kangen' | 'lelah';

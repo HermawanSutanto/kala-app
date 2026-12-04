@@ -9,11 +9,17 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronLeft, ChevronRight, Play, X } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, ChevronRight, Ghost, Play, X } from 'lucide-react-native';
 
+import { KuyangSvg } from '@/components/feedback/KuyangSvg';
 import { StreakFlame } from '@/components/feedback/StreakFlame';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { CalendarCell } from '@/features/calendar/CalendarCell';
+import { CalendarCharacterModal } from '@/features/calendar/CalendarCharacterModal';
+import {
+  CalendarCharacterIdle,
+  CalendarCharacterOverlay,
+} from '@/features/calendar/CalendarCharacterOverlay';
 import { StreakDetailModal } from '@/features/calendar/StreakDetailModal';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
@@ -59,11 +65,14 @@ export default function CalendarScreen() {
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
   const authUser = useAppStore((s) => s.authUser);
   const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
+  const calendarCharacter = useAppStore((s) => s.calendarCharacter);
   const showToast = useAppStore((s) => s.showToast);
   const triggerConfetti = useAppStore((s) => s.triggerConfetti);
   const reduceMotion = useReducedMotion();
   const [refreshing, setRefreshing] = useState(false);
   const [streakModalOpen, setStreakModalOpen] = useState(false);
+  const [charModalOpen, setCharModalOpen] = useState(false);
+  const [charPlaying, setCharPlaying] = useState(false);
 
   const currentStreakDays = activeSpace?.streakDays ?? 0;
   const streakScale = useSharedValue(1);
@@ -184,7 +193,7 @@ export default function CalendarScreen() {
           onPress={() => setSpaceSwitcherOpen(true)}
           accessibilityRole="button"
           accessibilityLabel="Ganti Space"
-          style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.97 : 1 }], maxWidth: '68%' }]}
+          style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.97 : 1 }], maxWidth: '55%' }]}
         >
           <GlassSurface variant="pill" style={styles.spacePill}>
             {viewAllSpaces ? (
@@ -217,32 +226,61 @@ export default function CalendarScreen() {
           </GlassSurface>
         </Pressable>
 
-        <Pressable
-          onPress={() => {
-            triggerConfetti();
-            setStreakModalOpen(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Info streak harian"
-          style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.95 : 1 }] }]}
-        >
-          <Animated.View style={streakAnimStyle}>
-            <GlassSurface variant="pill" style={styles.streakPill}>
-              <StreakFlame streakDays={activeSpace.streakDays} size="sm" />
-              <Text
-                style={[
-                  styles.streakText,
-                  {
-                    color: activeSpace.streakDays > 0 ? streakTier.textColor : spaceTheme.accent,
-                    fontFamily: fonts.bold,
-                  },
-                ]}
-              >
-                {activeSpace.streakDays} hr
-              </Text>
+        <View style={styles.topBarRight}>
+          <Pressable
+            onPress={() => setCharModalOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Pilih karakter kalender"
+            style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+          >
+            <GlassSurface variant="pill" style={styles.charPill}>
+              {calendarCharacter === 'ghost' ? (
+                <Text style={styles.charEmoji}>👻</Text>
+              ) : calendarCharacter === 'kuyang' ? (
+                <KuyangSvg size={15} showGlow={false} />
+              ) : calendarCharacter === 'santa' ? (
+                <Text style={styles.charEmoji}>🎅</Text>
+              ) : calendarCharacter === 'astronaut' ? (
+                <Text style={styles.charEmoji}>👨‍🚀</Text>
+              ) : calendarCharacter === 'cat' ? (
+                <Text style={styles.charEmoji}>🐱</Text>
+              ) : calendarCharacter === 'frog' ? (
+                <Text style={styles.charEmoji}>🐸</Text>
+              ) : calendarCharacter === 'snowman' ? (
+                <Text style={styles.charEmoji}>⛄</Text>
+              ) : (
+                <Ghost size={15} color={colors.secondary} />
+              )}
             </GlassSurface>
-          </Animated.View>
-        </Pressable>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerConfetti();
+              setStreakModalOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Info streak harian"
+            style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.95 : 1 }] }]}
+          >
+            <Animated.View style={streakAnimStyle}>
+              <GlassSurface variant="pill" style={styles.streakPill}>
+                <StreakFlame streakDays={activeSpace.streakDays} size="sm" />
+                <Text
+                  style={[
+                    styles.streakText,
+                    {
+                      color: activeSpace.streakDays > 0 ? streakTier.textColor : spaceTheme.accent,
+                      fontFamily: fonts.bold,
+                    },
+                  ]}
+                >
+                  {activeSpace.streakDays} hr
+                </Text>
+              </GlassSurface>
+            </Animated.View>
+          </Pressable>
+        </View>
       </View>
 
       {/* Legenda warna Space saat mode Semua Ruang aktif */}
@@ -345,7 +383,8 @@ export default function CalendarScreen() {
       ) : null}
 
       {/* Visual Calendar Card */}
-      <GlassSurface variant="card" style={styles.calCard}>
+      <View style={styles.calCardAnchor}>
+        <GlassSurface variant="card" style={styles.calCard}>
         <View style={styles.calHeader}>
           <Pressable
             onPress={() => setYearHeatmapOpen(true)}
@@ -471,13 +510,28 @@ export default function CalendarScreen() {
                 : 'Kotak putus = PAP hari ini'}
           </Text>
         </View>
-      </GlassSurface>
+        </GlassSurface>
+        <CalendarCharacterIdle
+          character={calendarCharacter}
+          visible={!charPlaying}
+          onPress={() => setCharPlaying(true)}
+        />
+      </View>
     </ScrollView>
     <StreakDetailModal
       visible={streakModalOpen}
       onClose={() => setStreakModalOpen(false)}
       space={activeSpace}
       photos={photosBySpace[activeSpace.id] ?? []}
+    />
+    <CalendarCharacterModal
+      visible={charModalOpen}
+      onClose={() => setCharModalOpen(false)}
+    />
+    <CalendarCharacterOverlay
+      character={calendarCharacter}
+      playing={charPlaying}
+      onFinish={() => setCharPlaying(false)}
     />
     </>
   );
@@ -545,6 +599,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
+  topBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  charPill: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  charEmoji: {
+    fontSize: 16,
+  },
   streakPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -610,6 +678,9 @@ const styles = StyleSheet.create({
   },
   otdCloseBtn: {
     padding: 4,
+  },
+  calCardAnchor: {
+    position: 'relative',
   },
   calCard: {
     borderRadius: 26,

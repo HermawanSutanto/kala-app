@@ -74,6 +74,7 @@ import type {
   ArchiveFaceFilter,
   ArchiveViewMode,
   AuthUserProfile,
+  CalendarCharacterId,
   CalendarFrameStyle,
   DateCategory,
   ImportantDate,
@@ -109,6 +110,7 @@ interface AppState {
   viewAllSpaces: boolean;
   activeTab: AppTabKey;
   tabMinimized: boolean;
+  calendarCharacter: CalendarCharacterId;
   calYear: number;
   calMonth: number;
   archiveView: ArchiveViewMode;
@@ -170,6 +172,7 @@ interface AppState {
   }) => Promise<void>;
   setActiveTab: (tab: AppTabKey) => void;
   setTabMinimized: (minimized: boolean) => void;
+  setCalendarCharacter: (character: CalendarCharacterId) => void;
   shiftCalendarMonth: (delta: number) => void;
   setCalendarMonthYear: (year: number, month: number) => void;
   setArchiveView: (mode: ArchiveViewMode) => void;
@@ -406,6 +409,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeTab: 'calendar',
   viewAllSpaces: false,
   tabMinimized: false,
+  calendarCharacter: 'none',
   calYear: nowDate.getFullYear(),
   calMonth: nowDate.getMonth() + 1,
   archiveView: 'grid',
@@ -489,6 +493,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const savedActiveId = spaceRepository.getPreference('activeSpaceId');
     const savedViewAll = spaceRepository.getPreference('viewAllSpaces') === 'true';
     const savedDark = spaceRepository.getPreference('darkMode') === 'true';
+    const rawCharacter = spaceRepository.getPreference('calendarCharacter');
+    const validCharacters: CalendarCharacterId[] = [
+      'ghost',
+      'kuyang',
+      'santa',
+      'astronaut',
+      'cat',
+      'frog',
+      'snowman',
+    ];
+    const savedCharacter: CalendarCharacterId = validCharacters.includes(
+      rawCharacter as CalendarCharacterId
+    )
+      ? (rawCharacter as CalendarCharacterId)
+      : 'none';
     const streakReminderEnabled =
       spaceRepository.getPreference('streakReminderEnabled') === 'true';
     const hapticsPref = spaceRepository.getPreference('hapticsEnabled') !== 'false';
@@ -516,6 +535,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       isReady: true,
       onboardingCompleted: true,
       darkMode: savedDark,
+      calendarCharacter: savedCharacter,
       streakReminderEnabled,
       hapticsEnabled: hapticsPref,
       localUserName,
@@ -770,6 +790,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setActiveTab: (tab) => set({ activeTab: tab, tabMinimized: false }),
   setTabMinimized: (minimized) => set({ tabMinimized: minimized }),
+  setCalendarCharacter: (character) => {
+    spaceRepository.setPreference('calendarCharacter', character);
+    set({ calendarCharacter: character });
+    const toastMessage: Record<CalendarCharacterId, string> = {
+      ghost: 'Karakter Hantu Lucu aktif di pojok kalender 👻',
+      kuyang: 'Karakter Kuyang aktif di pojok kalender 🏮',
+      santa: 'Karakter Kereta Santa aktif di pojok kalender 🎅',
+      astronaut: 'Karakter Astronot Melayang aktif di pojok kalender 👨‍🚀',
+      cat: 'Karakter Kucing Oranye aktif di pojok kalender 🐱',
+      frog: 'Karakter Katak Komedi aktif di pojok kalender 🐸',
+      snowman: 'Karakter Snowman Bersin aktif di pojok kalender ⛄',
+      none: 'Karakter dekoratif kalender dimatikan',
+    };
+    get().showToast(toastMessage[character]);
+  },
 
   shiftCalendarMonth: (delta) =>
     set((state) => {
