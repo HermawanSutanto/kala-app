@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { Alert, AppState, type AppStateStatus, StyleSheet, View } from 'react-native';
 import * as Linking from 'expo-linking';
+import * as Notifications from 'expo-notifications';
 import { useFonts } from 'expo-font';
 import { PlusJakartaSans_500Medium } from '@expo-google-fonts/plus-jakarta-sans/500Medium';
 import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-sans/600SemiBold';
@@ -17,6 +18,7 @@ import { KalaSplashOverlay } from '@/components/feedback/KalaSplashOverlay';
 import { AmbientBackground } from '@/components/glass/AmbientBackground';
 import { GlassToast } from '@/components/glass/GlassToast';
 import { KeyboardInputPreviewBar } from '@/components/ui/KeyboardInputPreviewBar';
+import { checkAndFetchOtaUpdate, reloadForOtaUpdate } from '@/services/otaUpdate.service';
 import { OnThisDayModal } from '@/features/calendar/OnThisDayModal';
 import { YearHeatmapModal } from '@/features/calendar/YearHeatmapModal';
 import { CloudMigrationModal } from '@/features/auth/CloudMigrationModal';
@@ -88,17 +90,90 @@ export default function RootLayout() {
   }, [bootstrap]);
 
   const appReady = fontsLoaded && isReady;
+  const prevAppStateRef = useRef<AppStateStatus | string | null | undefined>(
+    AppState.currentState ?? 'active'
+  );
+  const otaPromptShownRef = useRef(false);
+  const lastOtaCheckAtRef = useRef(0);
+  const lastForegroundSyncAtRef = useRef(0);
+
+  const runSilentOtaCheck = useCallback(async () => {
+    if (otaPromptShownRef.current) return;
+    const now = Date.now();
+    if (now - lastOtaCheckAtRef.current < 5 * 60_000) return;
+    lastOtaCheckAtRef.current = now;
+
+    const result = await checkAndFetchOtaUpdate();
+    if (result.status !== 'ready_to_reload' || otaPromptShownRef.current) return;
+
+    otaPromptShownRef.current = true;
+    Alert.alert(
+      'Pembaruan Tersedia',
+      'Versi baru Kala sudah siap digunakan. Muat ulang sekarang?',
+      [
+        { text: 'Nanti', style: 'cancel' },
+        {
+          text: 'Muat Ulang',
+          onPress: () => {
+            void reloadForOtaUpdate();
+          },
+        },
+      ]
+    );
+  }, []);
 
   useEffect(() => {
     if (!appReady || !onboardingCompleted) return;
     void Linking.getInitialURL().then((initial) => {
       if (initial) handleWidgetDeepLink(initial);
     });
-    const sub = Linking.addEventListener('url', ({ url }) => {
+    const linkSub = Linking.addEventListener('url', ({ url }) => {
       handleWidgetDeepLink(url);
     });
-    return () => sub.remove();
-  }, [appReady, onboardingCompleted]);
+    const notifSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const rawData = response.notification.request.content.data as
+        | { action?: unknown; spaceId?: unknown; dateKey?: unknown }
+        | undefined;
+      if (rawData?.action === 'open-photo' && typeof rawData.dateKey === 'string') {
+        const store = useAppStore.getState();
+        if (
+          typeof rawData.spaceId === 'string' &&
+          store.spaces.some((s) => s.id === rawData.spaceId) &&
+          store.activeSpaceId !== rawData.spaceId
+        ) {
+          store.switchSpace(rawData.spaceId);
+        }
+        store.setActiveTab('calendar');
+        store.openPhotoStack(rawData.dateKey, 0);
+      }
+    });
+
+    void runSilentOtaCheck();
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      const prev = prevAppStateRef.current;
+      prevAppStateRef.current = nextState;
+      if ((prev === 'background' || prev === 'inactive') && nextState === 'active') {
+        const store = useAppStore.getState();
+        store.refreshWidgetSnapshot();
+        const now = Date.now();
+        if (
+          store.authUser &&
+          (store.pendingSyncCount > 0 || now - lastForegroundSyncAtRef.current > 15_000)
+        ) {
+          lastForegroundSyncAtRef.current = now;
+          void store.triggerCloudSync();
+        }
+        void runSilentOtaCheck();
+      }
+    });
+
+    return () => {
+      linkSub.remove();
+      notifSub.remove();
+      appStateSub.remove();
+    };
+  }, [appReady, onboardingCompleted, runSilentOtaCheck]);
 
   return (
     <GestureHandlerRootView style={styles.flex}>

@@ -161,6 +161,15 @@ export interface PolaroidCardParams {
   viewRef: RefObject<ViewShotRef | null>;
 }
 
+export async function saveOriginalPhotoToGallery(
+  photo: PapPhoto
+): Promise<{ ok: boolean; reason?: string }> {
+  if (!hasLocalPhotoFile(photo)) {
+    return { ok: false, reason: 'Foto masih diunduh, tunggu sebentar lalu coba lagi.' };
+  }
+  return saveUriToGalleryFallback(resolvePhotoUri(photo.localPath));
+}
+
 export async function savePhotoCardToGallery(
   params: PolaroidCardParams
 ): Promise<{ ok: boolean; reason?: string }> {

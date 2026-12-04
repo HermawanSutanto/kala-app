@@ -20,13 +20,19 @@ import {
   deleteSpacePhotoDir,
   saveProcessedPhoto,
 } from '@/services/fileStorage.service';
+import { getCurrentFirebaseIdToken } from '@/services/firebase.service';
 import {
   ensureSpaceInviteCode,
   joinSpaceByInviteCode,
   leaveCloudSpace,
+  saveMemberPushTokenToCloud,
   subscribeSharedSpaceContent,
   subscribeUserSharedSpaces,
 } from '@/services/firestoreSync.service';
+import {
+  registerExpoPushToken,
+  sendSpacePushNotification,
+} from '@/services/pushNotification.service';
 import {
   cancelScheduledReminder,
   scheduleDailyStreakReminder,
@@ -283,6 +289,7 @@ interface AppState {
   importBackup: () => Promise<void>;
 
   jumpToMapPhoto: (photoId: string) => void;
+  refreshWidgetSnapshot: () => void;
   showToast: (message: string) => void;
   triggerConfetti: () => void;
 }
@@ -292,6 +299,7 @@ const nowDate = new Date();
 let unsubAuth: (() => void) | null = null;
 let unsubSharedSpaces: (() => void) | null = null;
 const spaceContentUnsubs = new Map<string, () => void>();
+let registeredPushSignature = '';
 
 function teardownCloudListeners(includeAuth = false): void {
   if (unsubSharedSpaces) {
@@ -300,6 +308,7 @@ function teardownCloudListeners(includeAuth = false): void {
   }
   spaceContentUnsubs.forEach((unsub) => unsub());
   spaceContentUnsubs.clear();
+  registeredPushSignature = '';
   if (includeAuth && unsubAuth) {
     unsubAuth();
     unsubAuth = null;
@@ -557,6 +566,25 @@ export const useAppStore = create<AppState>((set, get) => ({
             });
 
             const remoteIds = new Set(remoteSpaces.map((s) => s.id));
+            if (remoteSpaces.length > 0) {
+              const pushSig = `${fbUser.uid}:${remoteSpaces.map((s) => s.id).sort().join(',')}`;
+              if (pushSig !== registeredPushSignature) {
+                registeredPushSignature = pushSig;
+                void registerExpoPushToken().then((pushToken) => {
+                  if (!pushToken) {
+                    registeredPushSignature = '';
+                    return;
+                  }
+                  void saveMemberPushTokenToCloud(
+                    fbUser.uid,
+                    remoteSpaces.map((s) => s.id),
+                    pushToken
+                  ).catch(() => {
+                    registeredPushSignature = '';
+                  });
+                });
+              }
+            }
             for (const [subSpaceId, unsub] of spaceContentUnsubs.entries()) {
               if (!remoteIds.has(subSpaceId)) {
                 unsub();
@@ -834,6 +862,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const d of spaceDates) {
       if (d.notificationId) {
         await cancelScheduledReminder(d.notificationId);
+      }
+    }
+
+    if (target.isShared && state.authUser) {
+      const existingUnsub = spaceContentUnsubs.get(spaceId);
+      if (existingUnsub) {
+        existingUnsub();
+        spaceContentUnsubs.delete(spaceId);
+      }
+      try {
+        await leaveCloudSpace(spaceId, state.authUser.uid);
+      } catch {
+        // Tetap lanjut hapus lokal jika offline atau sudah dihapus di cloud
       }
     }
 
@@ -1431,6 +1472,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isSharedTarget && state.authUser) {
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
+      void getCurrentFirebaseIdToken().then((idToken) =>
+        sendSpacePushNotification({
+          spaceId: targetSpace.id,
+          title: `${newPhoto.senderName} kirim PAP baru di ${targetSpace.name}`,
+          body: newPhoto.caption || 'Ketuk untuk melihat momen terbaru',
+          data: {
+            action: 'open-photo',
+            spaceId: targetSpace.id,
+            dateKey: newPhoto.dateKey,
+          },
+          idToken,
+        })
+      );
     }
   },
 
@@ -1911,6 +1965,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
+      const targetPhoto = (photosBySpace[targetSpaceId] ?? []).find((p) => p.id === photoId);
+      if (targetPhoto) {
+        void getCurrentFirebaseIdToken().then((idToken) =>
+          sendSpacePushNotification({
+            spaceId: targetSpaceId,
+            title: `${comment.authorName} berkomentar di ${space.name}`,
+            body: `“${comment.text}”`,
+            data: {
+              action: 'open-photo',
+              spaceId: targetSpaceId,
+              dateKey: targetPhoto.dateKey,
+            },
+            idToken,
+          })
+        );
+      }
     }
   },
 
@@ -2182,6 +2252,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       archiveMoodFilter: 'all',
       selectedMapPhotoId: photoId,
     }),
+
+  refreshWidgetSnapshot: () => syncWidgetForSpace(get()),
 
   showToast: (message) =>
     set((state) => ({

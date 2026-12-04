@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronDown, ChevronLeft, ChevronRight, Flame, Play, X } from 'lucide-react-native';
@@ -47,8 +47,25 @@ export default function CalendarScreen() {
   const setOnThisDayOpen = useAppStore((s) => s.setOnThisDayOpen);
   const openComposer = useAppStore((s) => s.openComposer);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
+  const authUser = useAppStore((s) => s.authUser);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
   const showToast = useAppStore((s) => s.showToast);
   const triggerConfetti = useAppStore((s) => s.triggerConfetti);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if (authUser) {
+        await triggerCloudSync();
+      } else {
+        showToast('Masuk dengan Google di tab Ruang untuk sinkronisasi cloud');
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const spaceColorById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -110,6 +127,14 @@ export default function CalendarScreen() {
       onScroll={handleScroll}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void handleRefresh()}
+          tintColor={spaceTheme.accent}
+          colors={[spaceTheme.accent]}
+        />
+      }
       contentContainerStyle={[
         styles.content,
         {

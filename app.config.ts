@@ -3,7 +3,7 @@ import type { ExpoConfig, ConfigContext } from 'expo/config';
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Kala',
-  slug: 'kala-app',
+  slug: 'kala-r2-worker',
   version: '1.0.0',
   runtimeVersion: '1.0.0',
   scheme: 'kala',

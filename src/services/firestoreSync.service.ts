@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -336,9 +337,40 @@ export async function leaveCloudSpace(spaceId: string, uid: string): Promise<voi
       ownerUid: nextOwner,
       memberUids,
       members,
+      [`memberPushTokens.${uid}`]: deleteField(),
       updatedAt: new Date().toISOString(),
     });
   });
+}
+
+export async function saveMemberPushTokenToCloud(
+  uid: string,
+  sharedSpaceIds: string[],
+  expoPushToken: string
+): Promise<void> {
+  if (!isFirebaseConfigured() || !expoPushToken) return;
+  const db = getFirebaseDb();
+  const now = new Date().toISOString();
+  await setDoc(
+    doc(db, 'users', uid),
+    {
+      expoPushToken,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  for (const spaceId of sharedSpaceIds) {
+    await setDoc(
+      doc(db, 'spaces', spaceId),
+      {
+        memberPushTokens: {
+          [uid]: expoPushToken,
+        },
+      },
+      { merge: true }
+    );
+  }
 }
 
 export async function pushPhotoMetadataToCloud(photo: PapPhoto): Promise<void> {

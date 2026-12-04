@@ -38,6 +38,27 @@ export function getOtaStatusInfo(): OtaStatusInfo {
   };
 }
 
+function formatOtaErrorMessage(err: unknown): string {
+  const raw = err instanceof Error && err.message ? err.message : '';
+  const lower = raw.toLowerCase();
+  if (lower.includes('404') || lower.includes('no channel')) {
+    return 'Channel pembaruan belum tersedia di server.';
+  }
+  if (
+    lower.includes('network') ||
+    lower.includes('internet') ||
+    lower.includes('unable to resolve host') ||
+    lower.includes('timeout') ||
+    lower.includes('failed to connect')
+  ) {
+    return 'Tidak dapat terhubung ke server pembaruan. Periksa koneksi internet.';
+  }
+  const cleaned = raw
+    .replace(/^Call to function ['"][^'"]+['"] has been rejected\.?\s*(?:→\s*Caused by:\s*)?/i, '')
+    .trim();
+  return cleaned ? `Gagal memeriksa pembaruan: ${cleaned}` : 'Gagal memeriksa pembaruan OTA.';
+}
+
 /**
  * Checks EAS Update for a newer JS bundle on the configured channel and downloads it.
  */
@@ -73,10 +94,7 @@ export async function checkAndFetchOtaUpdate(): Promise<OtaCheckResult> {
   } catch (err) {
     return {
       status: 'error',
-      message:
-        err instanceof Error && err.message
-          ? `Gagal memeriksa pembaruan: ${err.message}`
-          : 'Gagal memeriksa pembaruan OTA.',
+      message: formatOtaErrorMessage(err),
     };
   }
 }

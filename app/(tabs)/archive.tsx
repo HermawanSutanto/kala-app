@@ -1,5 +1,13 @@
-import React, { useMemo } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -53,6 +61,24 @@ export default function ArchiveScreen() {
   const setStoryOpen = useAppStore((s) => s.setStoryOpen);
   const setInsightsOpen = useAppStore((s) => s.setInsightsOpen);
   const openPhotoStack = useAppStore((s) => s.openPhotoStack);
+  const authUser = useAppStore((s) => s.authUser);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
+  const showToast = useAppStore((s) => s.showToast);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if (authUser) {
+        await triggerCloudSync();
+      } else {
+        showToast('Masuk dengan Google di tab Ruang untuk sinkronisasi cloud');
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const spaceColorById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -328,6 +354,14 @@ export default function ArchiveScreen() {
         onScroll={handleScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={spaceTheme.accent}
+            colors={[spaceTheme.accent]}
+          />
+        }
         contentContainerStyle={{
           paddingTop: insets.top + 8,
           paddingHorizontal: 15,

@@ -29,6 +29,7 @@ import { FullScreenImageModal } from '@/components/ui/FullScreenImageModal';
 import { KalaTextInput } from '@/components/ui/KalaTextInput';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import {
+  saveOriginalPhotoToGallery,
   savePhotoCardToGallery,
   sharePhotoCardImage,
 } from '@/services/recapExport.service';
@@ -123,7 +124,7 @@ function PhotoStackModalContent({
   const [fitFull, setFitFull] = useState(true);
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
-  const [shareBusy, setShareBusy] = useState<'share' | 'save' | null>(null);
+  const [shareBusy, setShareBusy] = useState<'share' | 'save' | 'raw' | null>(null);
   const cardShotRef = useRef<ViewShotRef>(null);
 
   const translateX = useSharedValue(0);
@@ -283,6 +284,23 @@ function PhotoStackModalContent({
     }
   };
 
+  const handleSaveOriginal = async () => {
+    setShareBusy('raw');
+    try {
+      const res = await saveOriginalPhotoToGallery(photo);
+      if (res.ok) {
+        showToast('Foto asli disimpan ke Galeri');
+        setShareCardOpen(false);
+      } else {
+        showToast(res.reason ?? 'Gagal menyimpan foto asli ke Galeri');
+      }
+    } catch {
+      showToast('Gagal menyimpan foto asli ke Galeri');
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
   const faceLabel = getFaceSmartLabel(photo.faceCount ?? 0, photo.smileScore ?? 0);
   const moodSpec = photo.moodTag
     ? MOOD_TAGS.find((m) => m.id === photo.moodTag) ?? null
@@ -427,11 +445,27 @@ function PhotoStackModalContent({
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <Text style={[styles.editSaveText, { fontFamily: fonts.bold }]}>
-                  Simpan Galeri
+                  Simpan Polaroid
                 </Text>
               )}
             </Pressable>
           </View>
+          <Pressable
+            onPress={() => void handleSaveOriginal()}
+            disabled={shareBusy !== null}
+            style={[
+              styles.saveOriginalBtn,
+              { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+            ]}
+          >
+            {shareBusy === 'raw' ? (
+              <ActivityIndicator size="small" color={colors.ink} />
+            ) : (
+              <Text style={[styles.editCancelText, { color: colors.ink, fontFamily: fonts.bold }]}>
+                Simpan Foto Asli ke Galeri
+              </Text>
+            )}
+          </Pressable>
         </GlassSurface>
       ) : null}
 
@@ -909,6 +943,13 @@ const styles = StyleSheet.create({
   editSaveText: {
     color: '#FFFFFF',
     fontSize: 12.5,
+  },
+  saveOriginalBtn: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    marginTop: 8,
   },
   stackStage: {
     height: 320,
