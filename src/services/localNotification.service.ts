@@ -2,7 +2,12 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 
-import { parseIsoDate } from '@/utils/date.utils';
+import {
+  addDaysToIso,
+  getTodayDateKey,
+  parseIsoDate,
+  resolveNextOccurrenceIso,
+} from '@/utils/date.utils';
 
 const REMINDER_CHANNEL_ID = 'kala-reminders';
 
@@ -43,16 +48,20 @@ export async function scheduleDateReminderH1(params: {
   title: string;
   dateIso: string;
   spaceName: string;
+  recurring?: boolean;
 }): Promise<string | null> {
   try {
     const granted = await requestLocalNotificationPermission();
     if (!granted) return null;
 
-    const target = parseIsoDate(params.dateIso);
+    let effectiveIso = params.recurring
+      ? resolveNextOccurrenceIso(params.dateIso, true)
+      : params.dateIso;
+    let target = parseIsoDate(effectiveIso);
     if (!target) return null;
 
     // Schedule at 09:00 local time on H-1
-    const triggerDate = new Date(
+    let triggerDate = new Date(
       target.getFullYear(),
       target.getMonth(),
       target.getDate() - 1,
@@ -60,6 +69,24 @@ export async function scheduleDateReminderH1(params: {
       0,
       0
     );
+
+    if (triggerDate.getTime() <= Date.now() && params.recurring) {
+      effectiveIso = resolveNextOccurrenceIso(
+        params.dateIso,
+        true,
+        addDaysToIso(getTodayDateKey(), 2)
+      );
+      target = parseIsoDate(effectiveIso);
+      if (!target) return null;
+      triggerDate = new Date(
+        target.getFullYear(),
+        target.getMonth(),
+        target.getDate() - 1,
+        9,
+        0,
+        0
+      );
+    }
 
     if (triggerDate.getTime() <= Date.now()) {
       return null;

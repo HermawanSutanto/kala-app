@@ -68,6 +68,7 @@ export interface CollageExportParams {
   photos: PapPhoto[];
   darkMode: boolean;
   viewRef: RefObject<ViewShotRef | null>;
+  preferViewShot?: boolean;
 }
 
 export async function saveCollagePosterToGallery(
@@ -79,6 +80,11 @@ export async function saveCollagePosterToGallery(
   }
   const theme = getSpaceThemePreset(params.space.themeId);
   const monthLabel = formatMonthYearLabel(params.year, params.month);
+
+  if (params.preferViewShot && params.viewRef.current) {
+    const uri = await params.viewRef.current.capture();
+    return saveUriToGalleryFallback(uri);
+  }
 
   if (Platform.OS === 'android' && nativeExport?.renderCollagePoster) {
     const payload = {
@@ -125,7 +131,9 @@ export async function shareCollagePoster(
   const monthLabel = formatMonthYearLabel(params.year, params.month);
 
   let uri: string;
-  if (Platform.OS === 'android' && nativeExport?.renderCollagePoster) {
+  if (params.preferViewShot && params.viewRef.current) {
+    uri = await params.viewRef.current.capture();
+  } else if (Platform.OS === 'android' && nativeExport?.renderCollagePoster) {
     const payload = {
       spaceName: params.space.name,
       monthLabel,

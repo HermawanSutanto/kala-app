@@ -8,9 +8,13 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
+  Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withRepeat,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar, Camera, LayoutGrid, Sparkles, Users } from 'lucide-react-native';
@@ -18,8 +22,11 @@ import { Calendar, Camera, LayoutGrid, Sparkles, Users } from 'lucide-react-nati
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { getTodayDateKey } from '@/utils/date.utils';
 import { triggerHaptic } from '@/utils/haptics.utils';
-import type { AppTabKey } from '@/types/domain.types';
+import type { AppTabKey, PapPhoto } from '@/types/domain.types';
+
+const EMPTY_PHOTOS: PapPhoto[] = [];
 
 interface TabItemSpec {
   key: AppTabKey;
@@ -45,7 +52,31 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
   const tabMinimized = useAppStore((s) => s.tabMinimized);
   const setTabMinimized = useAppStore((s) => s.setTabMinimized);
   const openComposer = useAppStore((s) => s.openComposer);
+  const activePhotos = useAppStore((s) => s.photosBySpace[s.activeSpaceId] ?? EMPTY_PHOTOS);
+  const reduceMotion = useReducedMotion();
   const { colors, spaceTheme, darkMode, fonts } = useAppTheme();
+
+  const hasTodayPap = activePhotos.some((p) => p.dateKey === getTodayDateKey());
+  const orbPulse = useSharedValue(0);
+
+  useEffect(() => {
+    if (hasTodayPap || reduceMotion) {
+      orbPulse.set(0);
+      return;
+    }
+    orbPulse.set(
+      withRepeat(
+        withTiming(1, { duration: 2200, easing: Easing.out(Easing.quad) }),
+        -1,
+        false
+      )
+    );
+  }, [hasTodayPap, orbPulse, reduceMotion]);
+
+  const orbHaloStyle = useAnimatedStyle(() => ({
+    opacity: hasTodayPap ? 0 : (1 - orbPulse.value) * 0.45,
+    transform: [{ scale: 1 + orbPulse.value * 0.24 }],
+  }));
 
   const dockWidth = Math.max(240, windowWidth - 36);
   const expandedCapsuleWidth = Math.max(170, dockWidth - 60 - 10);
@@ -194,31 +225,43 @@ export function FloatingGlassTabBar({ onNavigateRoute }: FloatingGlassTabBarProp
         )}
 
         {/* Detached Circular Trailing PAP Orb */}
-        <Pressable
-          onPress={() => {
-            triggerHaptic('light');
-            openComposer();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Kirim Daily PAP"
-          style={({ pressed }) => [
-            styles.orbPressable,
-            { transform: [{ scale: pressed ? 0.92 : 1 }] },
-          ]}
-        >
-          <GlassSurface
-            variant="orb"
-            enableBlur
-            tintColor={darkMode ? spaceTheme.accent : spaceTheme.tint}
-            style={styles.orb}
-          >
-            <Camera
-              size={22}
-              color={darkMode ? '#FFFFFF' : spaceTheme.accent}
-              strokeWidth={2}
+        <View style={styles.orbWrap}>
+          {!hasTodayPap && !reduceMotion ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.orbHalo,
+                { borderColor: spaceTheme.accent },
+                orbHaloStyle,
+              ]}
             />
-          </GlassSurface>
-        </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => {
+              triggerHaptic('light');
+              openComposer();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Kirim Daily PAP"
+            style={({ pressed }) => [
+              styles.orbPressable,
+              { transform: [{ scale: pressed ? 0.92 : 1 }] },
+            ]}
+          >
+            <GlassSurface
+              variant="orb"
+              enableBlur
+              tintColor={darkMode ? spaceTheme.accent : spaceTheme.tint}
+              style={styles.orb}
+            >
+              <Camera
+                size={22}
+                color={darkMode ? '#FFFFFF' : spaceTheme.accent}
+                strokeWidth={2}
+              />
+            </GlassSurface>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -284,6 +327,18 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10.5,
     letterSpacing: -0.1,
+  },
+  orbWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbHalo: {
+    position: 'absolute',
+    width: 60,
+    height: 60,
+    borderRadius: 999,
+    borderWidth: 2,
   },
   orbPressable: {
     borderRadius: 999,

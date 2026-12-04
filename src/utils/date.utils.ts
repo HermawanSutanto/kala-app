@@ -95,6 +95,58 @@ export function computeDaysLeft(iso: string, baseIso: string = getTodayDateKey()
   return Math.max(0, diff);
 }
 
+export function isAnnualRecurringCategory(category: string): boolean {
+  return category === 'Anniversary' || category === 'Ulang Tahun';
+}
+
+function buildClampedYearDate(year: number, monthIndex0: number, dayOfMonth: number): Date {
+  const maxDay = new Date(year, monthIndex0 + 1, 0).getDate();
+  return new Date(year, monthIndex0, Math.min(dayOfMonth, maxDay));
+}
+
+/**
+ * Resolves the active occurrence ISO date for recurring annual events (Anniversary / Ulang Tahun).
+ */
+export function resolveNextOccurrenceIso(
+  iso: string,
+  isRecurring: boolean,
+  baseIso: string = getTodayDateKey()
+): string {
+  if (!isRecurring) return iso;
+  const target = parseIsoDate(iso);
+  const base = parseIsoDate(baseIso);
+  if (!target || !base) return iso;
+
+  const monthIdx = target.getMonth();
+  const dayOfMonth = target.getDate();
+  let candidate = buildClampedYearDate(base.getFullYear(), monthIdx, dayOfMonth);
+  if (candidate.getTime() < base.getTime()) {
+    candidate = buildClampedYearDate(base.getFullYear() + 1, monthIdx, dayOfMonth);
+  }
+  return toDateKey(candidate);
+}
+
+export function computeEffectiveDaysLeft(
+  iso: string,
+  isRecurring: boolean,
+  baseIso: string = getTodayDateKey()
+): { daysLeft: number; isToday: boolean; isPast: boolean; nextIso: string } {
+  const nextIso = resolveNextOccurrenceIso(iso, isRecurring, baseIso);
+  const target = parseIsoDate(nextIso);
+  const base = parseIsoDate(baseIso);
+  if (!target || !base) {
+    return { daysLeft: 0, isToday: false, isPast: false, nextIso };
+  }
+  const diff = Math.round((target.getTime() - base.getTime()) / 86_400_000);
+  if (diff === 0) {
+    return { daysLeft: 0, isToday: true, isPast: false, nextIso };
+  }
+  if (diff < 0) {
+    return { daysLeft: 0, isToday: false, isPast: true, nextIso };
+  }
+  return { daysLeft: diff, isToday: false, isPast: false, nextIso };
+}
+
 export function shiftMonth(
   year: number,
   month1Based: number,

@@ -64,6 +64,7 @@ export const CalendarCell = memo(function CalendarCell({
   const hasPhotos = photos.length > 0;
   const cover = hasPhotos ? photos[photos.length - 1]! : null;
   const coverUri = cover ? resolvePhotoUri(cover.localPath) : '';
+  const hasPendingSync = photos.some((p) => p.syncStatus === 'pending_sync');
   const specialPhoto = photos.find((p) => p.special);
   const isSpecial = Boolean(specialPhoto);
   const stickerChar = specialPhoto?.sticker || '✨';
@@ -153,6 +154,9 @@ export const CalendarCell = memo(function CalendarCell({
             <Text style={[styles.dayNumOnPhoto, { fontFamily: fonts.bold }]}>
               {dayNumber}
             </Text>
+            {hasPendingSync ? (
+              <View style={styles.pendingSyncDot} pointerEvents="none" />
+            ) : null}
             {photos.length > 1 ? (
               <View style={styles.stackBadge}>
                 <Text style={[styles.stackBadgeText, { fontFamily: fonts.bold }]}>
@@ -265,6 +269,17 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 9,
     fontVariant: ['tabular-nums'],
+  },
+  pendingSyncDot: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#F59E0B',
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
   },
   specialSticker: {
     position: 'absolute',

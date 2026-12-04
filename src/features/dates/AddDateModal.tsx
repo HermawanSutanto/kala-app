@@ -13,10 +13,11 @@ import {
   WEEKDAYS_ID,
   addDaysToIso,
   buildMonthGrid,
-  computeDaysLeft,
+  computeEffectiveDaysLeft,
   formatIndonesianDate,
   formatMonthYearLabel,
   getTodayDateKey,
+  isAnnualRecurringCategory,
   parseIsoDate,
   shiftMonth,
 } from '@/utils/date.utils';
@@ -100,7 +101,8 @@ function AddDateModalContent({
     }
   };
 
-  const daysLeftPreview = computeDaysLeft(dateIso);
+  const isRecurring = isAnnualRecurringCategory(category);
+  const daysLeftPreview = computeEffectiveDaysLeft(dateIso, isRecurring);
 
   return (
     <GlassModalSheet
@@ -135,7 +137,13 @@ function AddDateModalContent({
           Pilih Tanggal
         </Text>
         <Text style={[styles.datePreview, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
-          {formatIndonesianDate(dateIso)} · {daysLeftPreview === 0 ? 'Hari ini' : `H-${daysLeftPreview}`}
+          {formatIndonesianDate(dateIso)} ·{' '}
+          {daysLeftPreview.isToday
+            ? 'Hari ini'
+            : daysLeftPreview.isPast
+              ? 'Sudah lewat'
+              : `H-${daysLeftPreview.daysLeft}`}
+          {isRecurring ? ' · Tahunan' : ''}
         </Text>
       </View>
 

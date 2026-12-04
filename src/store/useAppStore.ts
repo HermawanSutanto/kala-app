@@ -53,15 +53,16 @@ import {
   formatDayMonthShort,
   formatTimeHHMM,
   getTodayDateKey,
+  isAnnualRecurringCategory,
   parseIsoDate,
   shiftMonth,
 } from '@/utils/date.utils';
 import { setHapticsEnabled, triggerHaptic } from '@/utils/haptics.utils';
 import { generateUuid } from '@/utils/id.utils';
 import {
-  computeCurrentStreak,
   computeNextStreakAfterAdd,
   computeNextStreakAfterDelete,
+  computeStreakStatus,
 } from '@/utils/streak.utils';
 import {
   aggregateReactionsFromMap,
@@ -635,7 +636,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
                   const activePhotos = photoRepository.getPhotosBySpace(rSpace.id);
                   const trashedPhotos = photoRepository.getTrashedPhotos(rSpace.id);
-                  const computedStreak = computeCurrentStreak(activePhotos.map((p) => p.dateKey));
+                  const computedStreak = computeStreakStatus(
+                    activePhotos.map((p) => p.dateKey)
+                  ).streakDays;
                   const currentSpace = spaceRepository
                     .getAllSpaces()
                     .find((sp) => sp.id === rSpace.id);
@@ -1139,6 +1142,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title,
         dateIso: nextIso,
         spaceName: space.name,
+        recurring: true,
       });
       createdAutoDates.push(
         dateRepository.createDate({
@@ -2089,6 +2093,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       title: title.trim(),
       dateIso,
       spaceName: space.name,
+      recurring: isAnnualRecurringCategory(category),
     });
 
     const created = dateRepository.createDate({
@@ -2144,6 +2149,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: target.title,
         dateIso: target.dateIso,
         spaceName: space.name,
+        recurring: target.autoBirthday || isAnnualRecurringCategory(target.category),
       });
     } else {
       await cancelScheduledReminder(target.notificationId);
@@ -2208,6 +2214,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: title.trim(),
         dateIso,
         spaceName: space.name,
+        recurring: target.autoBirthday || isAnnualRecurringCategory(category),
       });
     }
 

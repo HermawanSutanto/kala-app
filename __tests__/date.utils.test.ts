@@ -2,10 +2,13 @@ import {
   addDaysToIso,
   buildMonthGrid,
   computeDaysLeft,
+  computeEffectiveDaysLeft,
   formatDayMonthShort,
   formatIndonesianDate,
   formatMonthYearLabel,
+  isAnnualRecurringCategory,
   parseIsoDate,
+  resolveNextOccurrenceIso,
   shiftMonth,
 } from '@/utils/date.utils';
 
@@ -46,5 +49,37 @@ describe('date.utils', () => {
     expect(nov2026.slice(0, 6).every((s) => s.dayNumber === null)).toBe(true);
     expect(nov2026[6]?.dayNumber).toBe(1);
     expect(nov2026[6]?.dateKey).toBe('2026-11-01');
+  });
+
+  test('resolveNextOccurrenceIso and computeEffectiveDaysLeft handle recurring annual dates', () => {
+    expect(isAnnualRecurringCategory('Anniversary')).toBe(true);
+    expect(isAnnualRecurringCategory('Ulang Tahun')).toBe(true);
+    expect(isAnnualRecurringCategory('Trip')).toBe(false);
+
+    // Past-year anniversary rolls forward to next upcoming annual occurrence
+    expect(resolveNextOccurrenceIso('2024-05-10', true, '2026-12-04')).toBe('2027-05-10');
+    const rolling = computeEffectiveDaysLeft('2024-05-10', true, '2026-12-04');
+    expect(rolling.isPast).toBe(false);
+    expect(rolling.isToday).toBe(false);
+    expect(rolling.daysLeft).toBeGreaterThan(150);
+
+    // Same calendar month/day from an earlier year counts as Today
+    expect(computeEffectiveDaysLeft('2023-12-04', true, '2026-12-04')).toEqual({
+      daysLeft: 0,
+      isToday: true,
+      isPast: false,
+      nextIso: '2026-12-04',
+    });
+
+    // Non-recurring past date stays isPast
+    expect(computeEffectiveDaysLeft('2026-11-01', false, '2026-12-04')).toEqual({
+      daysLeft: 0,
+      isToday: false,
+      isPast: true,
+      nextIso: '2026-11-01',
+    });
+
+    // Leap day clamps cleanly to Feb 28 in non-leap year 2026
+    expect(resolveNextOccurrenceIso('2024-02-29', true, '2026-01-10')).toBe('2026-02-28');
   });
 });

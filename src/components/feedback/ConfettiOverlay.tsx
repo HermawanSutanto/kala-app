@@ -11,6 +11,8 @@ import Animated, {
 import { useAppStore } from '@/store/useAppStore';
 import { useAppTheme } from '@/theme/useAppTheme';
 
+type ParticleShape = 'ribbon' | 'circle' | 'diamond';
+
 interface ParticleSpec {
   id: number;
   startX: number;
@@ -21,6 +23,7 @@ interface ParticleSpec {
   h: number;
   rotEnd: number;
   color: string;
+  shape: ParticleShape;
 }
 
 function ConfettiPiece({ spec }: { spec: ParticleSpec }) {
@@ -52,7 +55,8 @@ function ConfettiPiece({ spec }: { spec: ParticleSpec }) {
         styles.piece,
         {
           width: spec.w,
-          height: spec.h,
+          height: spec.shape === 'circle' ? spec.w : spec.h,
+          borderRadius: spec.shape === 'circle' ? 999 : spec.shape === 'diamond' ? 2 : 3,
           backgroundColor: spec.color,
         },
         animStyle,
@@ -88,26 +92,30 @@ export function ConfettiOverlay() {
       '#FF9F1C',
       '#FFD166',
       '#FF6B6B',
-      '#4ECDC4',
+      '#38BDF8',
+      '#C084FC',
       '#FFFFFF',
     ];
+    const shapes: ParticleShape[] = ['ribbon', 'circle', 'diamond'];
 
-    return Array.from({ length: 32 }, (_, idx) => {
+    return Array.from({ length: 42 }, (_, idx) => {
       const r1 = pseudoRandom(confettiNonce * 100 + idx * 3 + 1);
       const r2 = pseudoRandom(confettiNonce * 100 + idx * 3 + 2);
       const r3 = pseudoRandom(confettiNonce * 100 + idx * 3 + 3);
       const angle = -Math.PI / 2 + (r1 - 0.5) * 1.9;
-      const dist = 110 + r2 * 190;
+      const dist = 115 + r2 * 205;
+      const shape = shapes[idx % shapes.length]!;
       return {
         id: confettiNonce * 100 + idx,
-        startX: width * (0.28 + r3 * 0.44),
-        startY: height * 0.28,
+        startX: width * (0.24 + r3 * 0.52),
+        startY: height * 0.27,
         dx: Math.cos(angle) * dist,
-        dy: Math.sin(angle) * dist - 40,
-        w: 6 + r1 * 5,
-        h: 4 + r2 * 4,
-        rotEnd: (r3 - 0.5) * 720,
+        dy: Math.sin(angle) * dist - 45,
+        w: shape === 'ribbon' ? 8 + r1 * 6 : 6 + r1 * 4,
+        h: shape === 'ribbon' ? 3.5 + r2 * 2.5 : 6 + r1 * 4,
+        rotEnd: (r3 - 0.5) * 760,
         color: palette[idx % palette.length]!,
+        shape,
       };
     });
   }, [clearedNonce, confettiNonce, reduceMotion, spaceTheme.accent]);

@@ -1,11 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronLeft, ChevronRight, Flame, Play, X } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, ChevronRight, Play, X } from 'lucide-react-native';
 
+import { StreakFlame } from '@/components/feedback/StreakFlame';
 import { GlassSurface } from '@/components/glass/GlassSurface';
 import { CalendarCell } from '@/features/calendar/CalendarCell';
+import { StreakDetailModal } from '@/features/calendar/StreakDetailModal';
 import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { useAppStore } from '@/store/useAppStore';
@@ -18,6 +27,7 @@ import {
   getMonthPrefix,
   getTodayDateKey,
 } from '@/utils/date.utils';
+import { getStreakTierInfo } from '@/utils/streak.utils';
 import type { PapPhoto } from '@/types/domain.types';
 
 export default function CalendarScreen() {
@@ -51,7 +61,29 @@ export default function CalendarScreen() {
   const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
   const showToast = useAppStore((s) => s.showToast);
   const triggerConfetti = useAppStore((s) => s.triggerConfetti);
+  const reduceMotion = useReducedMotion();
   const [refreshing, setRefreshing] = useState(false);
+  const [streakModalOpen, setStreakModalOpen] = useState(false);
+
+  const currentStreakDays = activeSpace?.streakDays ?? 0;
+  const streakScale = useSharedValue(1);
+  const prevStreakRef = useRef(currentStreakDays);
+
+  useEffect(() => {
+    if (currentStreakDays > prevStreakRef.current && !reduceMotion) {
+      streakScale.set(
+        withSequence(
+          withSpring(1.16, { damping: 9, stiffness: 260 }),
+          withSpring(1, { damping: 14, stiffness: 180 })
+        )
+      );
+    }
+    prevStreakRef.current = currentStreakDays;
+  }, [currentStreakDays, reduceMotion, streakScale]);
+
+  const streakAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: streakScale.value }],
+  }));
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -110,6 +142,8 @@ export default function CalendarScreen() {
 
   if (!activeSpace) return null;
 
+  const streakTier = getStreakTierInfo(activeSpace.streakDays);
+
   const handlePressDay = (dateKey: string, hasPhotos: boolean, isToday: boolean) => {
     if (hasPhotos) {
       openPhotoStack(dateKey, 0);
@@ -123,6 +157,7 @@ export default function CalendarScreen() {
   };
 
   return (
+    <>
     <ScrollView
       onScroll={handleScroll}
       scrollEventThrottle={16}
@@ -185,18 +220,28 @@ export default function CalendarScreen() {
         <Pressable
           onPress={() => {
             triggerConfetti();
-            showToast(`Streak ${activeSpace.streakDays} hari berturut-turut di ${activeSpace.name}`);
+            setStreakModalOpen(true);
           }}
           accessibilityRole="button"
           accessibilityLabel="Info streak harian"
           style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.95 : 1 }] }]}
         >
-          <GlassSurface variant="pill" style={styles.streakPill}>
-            <Flame size={14} color={spaceTheme.accent} fill={spaceTheme.accent} />
-            <Text style={[styles.streakText, { color: spaceTheme.accent, fontFamily: fonts.bold }]}>
-              {activeSpace.streakDays} hr
-            </Text>
-          </GlassSurface>
+          <Animated.View style={streakAnimStyle}>
+            <GlassSurface variant="pill" style={styles.streakPill}>
+              <StreakFlame streakDays={activeSpace.streakDays} size="sm" />
+              <Text
+                style={[
+                  styles.streakText,
+                  {
+                    color: activeSpace.streakDays > 0 ? streakTier.textColor : spaceTheme.accent,
+                    fontFamily: fonts.bold,
+                  },
+                ]}
+              >
+                {activeSpace.streakDays} hr
+              </Text>
+            </GlassSurface>
+          </Animated.View>
         </Pressable>
       </View>
 
@@ -428,6 +473,13 @@ export default function CalendarScreen() {
         </View>
       </GlassSurface>
     </ScrollView>
+    <StreakDetailModal
+      visible={streakModalOpen}
+      onClose={() => setStreakModalOpen(false)}
+      space={activeSpace}
+      photos={photosBySpace[activeSpace.id] ?? []}
+    />
+    </>
   );
 }
 

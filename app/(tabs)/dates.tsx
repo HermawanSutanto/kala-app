@@ -1,5 +1,14 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pencil } from 'lucide-react-native';
 
@@ -9,8 +18,48 @@ import { useScrollMinimizeTabBar } from '@/hooks/useScrollMinimizeTabBar';
 import { useAppStore } from '@/store/useAppStore';
 import { getSpaceThemePreset } from '@/theme/spaceThemes';
 import { useAppTheme } from '@/theme/useAppTheme';
-import { computeDaysLeft, formatIndonesianDate } from '@/utils/date.utils';
+import {
+  computeEffectiveDaysLeft,
+  formatIndonesianDate,
+  isAnnualRecurringCategory,
+} from '@/utils/date.utils';
 import type { ImportantDate } from '@/types/domain.types';
+
+function TodayShimmerOverlay() {
+  const reduceMotion = useReducedMotion();
+  const sweep = useSharedValue(-1);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      sweep.set(-1);
+      return;
+    }
+    sweep.set(
+      withRepeat(
+        withTiming(1.6, { duration: 2400, easing: Easing.inOut(Easing.sin) }),
+        -1,
+        false
+      )
+    );
+  }, [reduceMotion, sweep]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: sweep.value * 240 }],
+  }));
+
+  if (reduceMotion) return null;
+
+  return (
+    <Animated.View style={[styles.shimmerBeam, animStyle]} pointerEvents="none">
+      <LinearGradient
+        colors={['transparent', 'rgba(255, 215, 130, 0.28)', 'transparent']}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+    </Animated.View>
+  );
+}
 
 export default function DatesScreen() {
   const insets = useSafeAreaInsets();
@@ -31,20 +80,34 @@ export default function DatesScreen() {
 
   if (!activeSpace) return null;
 
+  const sortScore = (d: ImportantDate) => {
+    const recurring = d.autoBirthday || isAnnualRecurringCategory(d.category);
+    const info = computeEffectiveDaysLeft(d.dateIso, recurring);
+    return info.isPast ? 100_000 : info.daysLeft;
+  };
+
   const dates = viewAllSpaces
     ? spaces
         .flatMap((sp) => datesBySpace[sp.id] ?? [])
-        .sort((a, b) => computeDaysLeft(a.dateIso) - computeDaysLeft(b.dateIso))
-    : datesBySpace[activeSpace.id] ?? [];
+        .sort((a, b) => sortScore(a) - sortScore(b))
+    : [...(datesBySpace[activeSpace.id] ?? [])].sort((a, b) => sortScore(a) - sortScore(b));
 
   const manualDates = dates.filter((d) => !d.autoBirthday);
   const autoBirthdays = dates.filter((d) => d.autoBirthday);
 
   const renderDateCard = (d: ImportantDate) => {
-    const daysLeft = computeDaysLeft(d.dateIso);
+    const recurring = d.autoBirthday || isAnnualRecurringCategory(d.category);
+    const dayInfo = computeEffectiveDaysLeft(d.dateIso, recurring);
     const isFestive = d.category === 'Anniversary' || d.category === 'Ulang Tahun';
     const cardSpace = spaces.find((sp) => sp.id === d.spaceId);
     const cardAccent = cardSpace ? getSpaceThemePreset(cardSpace.themeId).accent : spaceTheme.accent;
+
+    const cdTopLabel = dayInfo.isToday
+      ? 'Hari Ini'
+      : dayInfo.isPast
+        ? 'Lalu'
+        : `H-${dayInfo.daysLeft}`;
+    const cdBottomLabel = dayInfo.isToday ? '🎉' : dayInfo.isPast ? 'Kenangan' : 'hari';
 
     return (
       <Pressable
@@ -79,6 +142,7 @@ export default function DatesScreen() {
                 },
           ]}
         >
+          {dayInfo.isToday ? <TodayShimmerOverlay /> : null}
           <View style={styles.cardLeft}>
             <View
               style={[
@@ -97,7 +161,7 @@ export default function DatesScreen() {
                   { color: isFestive ? '#D97706' : spaceTheme.accent, fontFamily: fonts.extraBold },
                 ]}
               >
-                {daysLeft === 0 ? 'Lalu' : `H-${daysLeft}`}
+                {cdTopLabel}
               </Text>
               <Text
                 style={[
@@ -105,7 +169,7 @@ export default function DatesScreen() {
                   { color: isFestive ? '#D97706' : spaceTheme.tintInk, fontFamily: fonts.semiBold },
                 ]}
               >
-                {daysLeft === 0 ? 'Kenangan' : 'hari'}
+                {cdBottomLabel}
               </Text>
             </View>
 
@@ -121,6 +185,7 @@ export default function DatesScreen() {
                 style={[styles.dateMeta, { color: colors.secondary, fontFamily: fonts.medium }]}
               >
                 {formatIndonesianDate(d.dateIso)} · {d.category}
+                {recurring ? ' · Tahunan' : ''}
                 {viewAllSpaces && cardSpace ? ` · ${cardSpace.name}` : ''}
               </Text>
             </View>
@@ -269,6 +334,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 12,
     gap: 10,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  shimmerBeam: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 110,
   },
   cardLeft: {
     flexDirection: 'row',

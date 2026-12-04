@@ -94,6 +94,7 @@ function PhotoStackModalContent({
   const deleteComment = useAppStore((s) => s.deleteComment);
   const updatePapDetails = useAppStore((s) => s.updatePapDetails);
   const deletePap = useAppStore((s) => s.deletePap);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
   const jumpToMapPhoto = useAppStore((s) => s.jumpToMapPhoto);
   const showToast = useAppStore((s) => s.showToast);
   const { colors, spaceTheme, fonts } = useAppTheme();
@@ -691,6 +692,22 @@ function PhotoStackModalContent({
                 </Text>
               </View>
               <View style={styles.topRightBadges}>
+                {photo.syncStatus === 'pending_sync' ? (
+                  <Pressable
+                    onPress={() => {
+                      showToast('Menyinkronkan foto...');
+                      void triggerCloudSync();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Foto menunggu sinkronisasi, ketuk untuk sinkronkan"
+                    style={styles.metaBadge}
+                  >
+                    <View style={styles.pendingDot} />
+                    <Text style={[styles.metaBadgeText, { fontFamily: fonts.bold }]}>
+                      Antre sync
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={() => setFitFull((v) => !v)}
                   style={styles.metaBadge}
@@ -1061,6 +1078,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     borderColor: '#FFFFFF',
+  },
+  pendingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#F59E0B',
   },
   metaBadgeText: {
     color: '#FFFFFF',

@@ -3,7 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { resolvePhotoUri } from '@/services/fileStorage.service';
 import { getSpaceThemePreset } from '@/theme/spaceThemes';
-import { computeDaysLeft } from '@/utils/date.utils';
+import { computeEffectiveDaysLeft, isAnnualRecurringCategory } from '@/utils/date.utils';
 import type { ImportantDate, PapPhoto, Space, WidgetSnapshot } from '@/types/domain.types';
 
 const WIDGET_SNAPSHOT_PATH = `${FileSystem.documentDirectory ?? ''}widget-snapshot.json`;
@@ -25,8 +25,14 @@ export async function syncLocalWidgetSnapshot(params: {
   const latest = sortedPhotos[0] ?? null;
 
   const upcomingDates = params.dates
-    .map((d) => ({ date: d, daysLeft: computeDaysLeft(d.dateIso) }))
-    .filter((item) => item.daysLeft > 0)
+    .map((d) => {
+      const info = computeEffectiveDaysLeft(
+        d.dateIso,
+        d.autoBirthday || isAnnualRecurringCategory(d.category)
+      );
+      return { date: d, daysLeft: info.daysLeft, isPast: info.isPast };
+    })
+    .filter((item) => !item.isPast && item.daysLeft > 0)
     .sort((a, b) => a.daysLeft - b.daysLeft);
 
   const nextUpcoming = upcomingDates[0] ?? null;
