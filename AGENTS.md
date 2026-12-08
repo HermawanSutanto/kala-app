@@ -1,41 +1,20 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+---
+description: Peta modul, konvensi Fabric/OTA/ESLint, dan verifikasi hemat token untuk kala-app.
+---
 
-## Expo has changed — do not trust your training data
+# Kala App Rules (`kala-app/`)
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+## Peta Modul
+- **Stack**: Expo SDK 58 / React Native 0.88 (New Architecture / Fabric), Expo Router tabs di `app/(tabs)/` (`index.tsx` Kalender, `explore.tsx` Galeri, `dates.tsx` Tanggal, `space.tsx` Ruang).
+- **State & DB**: `src/store/useAppStore.ts` (~2.400 baris — wajib `grep` dulu) + SQLite repos di `src/db/`.
+- **Services**: `src/services/` (`localNotification.service.ts`, `pushNotification.service.ts`, `firestoreSync.service.ts`, `r2Sync.service.ts`, `localBackup.service.ts`).
+- **Kalender & SVG**: `src/features/calendar/` (`CalendarCharacterOverlay.tsx`, `CalendarCharacterModal.tsx`, `Calendar*Overlay.tsx`), artwork di `src/components/feedback/` (`*Svg.tsx`, `StreakFlame.tsx`).
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+## Konvensi Wajib
+- **UI & Fabric**: Nol `shadow*`/`elevation` pada kartu atau modal; hindari SVG `<filter>`, `<feGaussianBlur>`, `<mask>`; selalu dukung `useReducedMotion()`.
+- **OTA & Expo**: Jaga fitur baru 100% kompatibel EAS OTA (`npx eas-cli update --channel production`) kecuali user eksplisit meminta build native; jika menambah paket Expo gunakan `npx expo install <package>`.
+- **Lint/TS Quirks**: Hindari synchronous `setState` di dalam `useEffect` (`react-hooks/set-state-in-effect`); gunakan `T[]` bukan `Array<T>`.
 
-## Commands
-
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
-
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
-
-Run lint and typecheck before declaring any task done.
-
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
-
-## Rules
-
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+## Verifikasi Hemat Token
+- Saat iterasi: lint file yang diubah saja (`npx eslint <file> --quiet`).
+- Verifikasi akhir: `cd /home/larona/Desktop/Proyek/memo/kala-app && npx tsc --noEmit && npx eslint . --quiet && npx jest --runInBand --silent`.
