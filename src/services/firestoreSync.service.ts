@@ -482,7 +482,7 @@ export async function deleteDateFromCloud(spaceId: string, dateId: string): Prom
 
 export function subscribeUserSharedSpaces(
   uid: string,
-  onSpaces: (spaces: Space[]) => void,
+  onSpaces: (spaces: Space[], cloudTokenBySpace: Record<string, string>) => void,
   onError?: (err: Error) => void
 ): () => void {
   if (!isFirebaseConfigured()) return () => undefined;
@@ -491,10 +491,19 @@ export function subscribeUserSharedSpaces(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list = snapshot.docs.map((d) =>
-        parseRemoteSpace(d.data() as Record<string, unknown>)
-      );
-      onSpaces(list);
+      const cloudTokenBySpace: Record<string, string> = {};
+      const list = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const parsed = parseRemoteSpace(raw);
+        const rawTokens =
+          raw.memberPushTokens && typeof raw.memberPushTokens === 'object'
+            ? (raw.memberPushTokens as Record<string, unknown>)
+            : {};
+        const uidToken = rawTokens[uid];
+        cloudTokenBySpace[parsed.id] = typeof uidToken === 'string' ? uidToken.trim() : '';
+        return parsed;
+      });
+      onSpaces(list, cloudTokenBySpace);
     },
     (err) => {
       onError?.(err);

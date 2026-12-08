@@ -30,13 +30,15 @@ import {
   subscribeUserSharedSpaces,
 } from '@/services/firestoreSync.service';
 import {
-  registerExpoPushToken,
+  initNotificationChannels,
+  registerExpoPushTokenDetailed,
   sendSpacePushNotification,
 } from '@/services/pushNotification.service';
 import {
   cancelScheduledReminder,
   scheduleDailyStreakReminder,
   scheduleDateReminderH1,
+  sendImmediateLocalTestNotification,
 } from '@/services/localNotification.service';
 import {
   exportLocalBackupFile,
@@ -289,6 +291,7 @@ interface AppState {
   toggleDateReminder: (dateId: string) => Promise<void>;
   deleteImportantDate: (dateId: string) => Promise<void>;
   toggleStreakReminder: () => Promise<void>;
+  testPushNotification: () => Promise<{ ok: boolean; title: string; message: string }>;
   exportBackup: () => Promise<void>;
   importBackup: () => Promise<void>;
 
@@ -305,6 +308,44 @@ let unsubSharedSpaces: (() => void) | null = null;
 const spaceContentUnsubs = new Map<string, () => void>();
 let cachedSessionPushToken: string | null = null;
 let pushRegistrationInFlight = false;
+let pushRegistrationQueued = false;
+let latestCloudTokenBySpace: Record<string, string> = {};
+
+async function syncPushTokensForUid(
+  uid: string,
+  cloudTokenBySpace: Record<string, string>
+): Promise<void> {
+  latestCloudTokenBySpace = cloudTokenBySpace;
+  if (Object.keys(cloudTokenBySpace).length === 0) return;
+
+  if (pushRegistrationInFlight) {
+    pushRegistrationQueued = true;
+    return;
+  }
+
+  pushRegistrationInFlight = true;
+  try {
+    const token = cachedSessionPushToken
+      ? cachedSessionPushToken
+      : (await registerExpoPushTokenDetailed()).token;
+    if (!token) return;
+    cachedSessionPushToken = token;
+
+    const targetMap = latestCloudTokenBySpace;
+    const missingSpaceIds = Object.keys(targetMap).filter((sid) => targetMap[sid] !== token);
+    if (missingSpaceIds.length > 0) {
+      await saveMemberPushTokenToCloud(uid, missingSpaceIds, token);
+    }
+  } catch {
+    // Abaikan kegagalan sementara agar bisa dicoba ulang di sesi/foreground berikutnya
+  } finally {
+    pushRegistrationInFlight = false;
+    if (pushRegistrationQueued) {
+      pushRegistrationQueued = false;
+      void syncPushTokensForUid(uid, latestCloudTokenBySpace);
+    }
+  }
+}
 
 function readDeltaCursorMs(spaceId: string, kind: 'photos' | 'comments' | 'dates'): number | null {
   const raw = spaceRepository.getPreference(`delta_cursor:${spaceId}:${kind}`);
@@ -326,6 +367,8 @@ function teardownCloudListeners(includeAuth = false): void {
   spaceContentUnsubs.forEach((unsub) => unsub());
   spaceContentUnsubs.clear();
   pushRegistrationInFlight = false;
+  pushRegistrationQueued = false;
+  latestCloudTokenBySpace = {};
   if (includeAuth && unsubAuth) {
     unsubAuth();
     unsubAuth = null;
@@ -459,6 +502,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   bootstrap: async () => {
     getDatabase();
+    void initNotificationChannels();
     const existingSpaces = spaceRepository.getAllSpaces();
     const onboardingDonePref = spaceRepository.getPreference('onboardingCompleted');
 
@@ -574,7 +618,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         unsubSharedSpaces = subscribeUserSharedSpaces(
           fbUser.uid,
-          (remoteSpaces) => {
+          (remoteSpaces, cloudTokenBySpace) => {
             for (const rs of remoteSpaces) {
               spaceRepository.upsertCloudSpace(rs);
             }
@@ -600,33 +644,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             });
 
             const remoteIds = new Set(remoteSpaces.map((s) => s.id));
-            if (remoteSpaces.length > 0 && !pushRegistrationInFlight) {
-              const sortedSpaceIds = remoteSpaces.map((s) => s.id).sort();
-              const persistedSig = spaceRepository.getPreference('lastPushRegistrationSig');
-              const resolveToken = cachedSessionPushToken
-                ? Promise.resolve(cachedSessionPushToken)
-                : registerExpoPushToken();
-
-              pushRegistrationInFlight = true;
-              void resolveToken
-                .then((pushToken) => {
-                  if (!pushToken) return;
-                  cachedSessionPushToken = pushToken;
-                  const nextSig = `${fbUser.uid}:${pushToken}:${sortedSpaceIds.join(',')}`;
-                  if (persistedSig === nextSig) return;
-                  return saveMemberPushTokenToCloud(fbUser.uid, sortedSpaceIds, pushToken).then(
-                    () => {
-                      spaceRepository.setPreference('lastPushRegistrationSig', nextSig);
-                    }
-                  );
-                })
-                .catch(() => {
-                  // Abaikan kegagalan sementara agar bisa dicoba ulang di sesi berikutnya
-                })
-                .finally(() => {
-                  pushRegistrationInFlight = false;
-                });
-            }
+            void syncPushTokensForUid(fbUser.uid, cloudTokenBySpace);
             for (const [subSpaceId, unsub] of spaceContentUnsubs.entries()) {
               if (!remoteIds.has(subSpaceId)) {
                 unsub();
@@ -1717,6 +1735,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (shouldSyncSpaceToCloud(targetSpace) && state.authUser) {
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
+      const senderName = createdPhotos[0]!.senderName;
+      void getCurrentFirebaseIdToken().then((idToken) =>
+        sendSpacePushNotification({
+          spaceId: targetSpace.id,
+          title: `${senderName} mengimpor ${createdPhotos.length} PAP di ${targetSpace.name}`,
+          body: 'Ketuk untuk melihat kenangan terbaru di kalender',
+          data: {
+            action: 'open-photo',
+            spaceId: targetSpace.id,
+            dateKey: latestImported.dateKey,
+          },
+          idToken,
+        })
+      );
     }
     return createdPhotos.length;
   },
@@ -2033,6 +2065,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
+      if (!already && target.senderId !== authUser.uid) {
+        const actorName = authUser.displayName || get().localUserName || 'Pasanganmu';
+        void getCurrentFirebaseIdToken().then((idToken) =>
+          sendSpacePushNotification({
+            spaceId: targetSpaceId,
+            title: `${actorName} bereaksi ${emoji} di ${space.name}`,
+            body: target.caption || 'Ketuk untuk melihat momen ini',
+            data: {
+              action: 'open-photo',
+              spaceId: targetSpaceId,
+              dateKey: target.dateKey,
+            },
+            idToken,
+          })
+        );
+      }
     }
   },
 
@@ -2159,6 +2207,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       set({ pendingSyncCount: syncQueueRepository.getPendingCount() });
       void get().triggerCloudSync();
+      const actorName = authUser.displayName || get().localUserName || 'Anggota ruang';
+      void getCurrentFirebaseIdToken().then((idToken) =>
+        sendSpacePushNotification({
+          spaceId: activeSpaceId,
+          title: `${actorName} menambah tanggal penting di ${space.name}`,
+          body: `${title.trim()} (${dateIso})`,
+          data: {
+            action: 'open-dates',
+            spaceId: activeSpaceId,
+          },
+          idToken,
+        })
+      );
     }
     get().showToast(
       notificationId
@@ -2316,6 +2377,88 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  testPushNotification: async () => {
+    const reg = await registerExpoPushTokenDetailed();
+    if (!reg.token) {
+      const localRes = await sendImmediateLocalTestNotification();
+      return {
+        ok: false,
+        title: 'Token Push Belum Tersedia',
+        message: [
+          `Detail: ${reg.error ?? 'Gagal memperoleh Expo Push Token dari perangkat.'}`,
+          localRes.ok
+            ? 'Tes notifikasi LOKAL tetap berhasil dikirim. Untuk push jarak jauh, pastikan HP online dengan Google Play Services aktif.'
+            : `Tes notifikasi lokal gagal: ${localRes.error ?? 'Izin ditolak.'}`,
+        ].join('\n\n'),
+      };
+    }
+
+    cachedSessionPushToken = reg.token;
+    const { authUser, spaces, activeSpaceId } = get();
+    const sharedSpaces = spaces.filter((sp) => shouldSyncSpaceToCloud(sp));
+    const targetShared =
+      sharedSpaces.find((sp) => sp.id === activeSpaceId) ?? sharedSpaces[0] ?? null;
+
+    if (!authUser || !targetShared) {
+      const localRes = await sendImmediateLocalTestNotification();
+      return {
+        ok: localRes.ok,
+        title: localRes.ok ? 'Tes Notifikasi Lokal Berhasil' : 'Gagal Mengirim Notifikasi',
+        message: [
+          `Token perangkat aktif: ${reg.token.slice(0, 28)}...`,
+          !authUser
+            ? 'Kamu belum login Google di tab Ruang — login terlebih dahulu untuk mengetes Push Cloud.'
+            : 'Belum ada Ruang Bersama Cloud — aktifkan sinkronisasi di Ruang Couple/Circle untuk tes Push Cloud.',
+        ].join('\n\n'),
+      };
+    }
+
+    try {
+      await saveMemberPushTokenToCloud(
+        authUser.uid,
+        sharedSpaces.map((sp) => sp.id),
+        reg.token
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        title: 'Gagal Menyimpan Token ke Firestore',
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    const idToken = await getCurrentFirebaseIdToken();
+    const dispatch = await sendSpacePushNotification({
+      spaceId: targetShared.id,
+      title: 'Tes Push Kala Berhasil ✨',
+      body: `Koneksi Worker → Expo → FCM V1 aktif di "${targetShared.name}"!`,
+      data: { action: 'test', spaceId: targetShared.id },
+      idToken,
+      testSelf: true,
+    });
+
+    if (!dispatch.ok) {
+      return {
+        ok: false,
+        title: 'Push Cloud Gagal Terkirim',
+        message: [
+          `Token: ${reg.token.slice(0, 28)}...`,
+          `Error: ${dispatch.error ?? 'Tidak diketahui'}`,
+          'Pastikan kala-r2-worker terbaru sudah di-deploy ke Cloudflare dan kunci FCM V1 sudah terpasang di Expo EAS.',
+        ].join('\n\n'),
+      };
+    }
+
+    return {
+      ok: true,
+      title: 'Tes Push Cloud Terkirim!',
+      message: [
+        `Notifikasi push telah dikirim ke perangkat ini melalui Ruang "${targetShared.name}".`,
+        `Token: ${reg.token.slice(0, 28)}...`,
+      ].join('\n\n'),
+    };
+  },
+
   exportBackup: async () => {
     try {
       const res = await exportLocalBackupFile();
@@ -2417,6 +2560,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   triggerCloudSync: async () => {
     const { authUser } = get();
     if (!authUser) return;
+    if (!cachedSessionPushToken && Object.keys(latestCloudTokenBySpace).length > 0) {
+      void syncPushTokensForUid(authUser.uid, latestCloudTokenBySpace);
+    }
     set({ syncState: 'syncing', syncMessage: 'Menyinkronkan...' });
     try {
       const res = await processSyncQueue(authUser);

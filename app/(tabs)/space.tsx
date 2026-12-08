@@ -12,6 +12,7 @@ import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BarChart3,
+  Bell,
   ChevronRight,
   Cloud,
   Download,
@@ -71,6 +72,7 @@ export default function SpaceScreen() {
   const hapticsEnabled = useAppStore((s) => s.hapticsEnabled);
   const toggleHapticsEnabled = useAppStore((s) => s.toggleHapticsEnabled);
   const toggleStreakReminder = useAppStore((s) => s.toggleStreakReminder);
+  const testPushNotification = useAppStore((s) => s.testPushNotification);
   const exportBackup = useAppStore((s) => s.exportBackup);
   const importBackup = useAppStore((s) => s.importBackup);
   const setWidgetPreviewOpen = useAppStore((s) => s.setWidgetPreviewOpen);
@@ -97,6 +99,7 @@ export default function SpaceScreen() {
 
   const [editMode, setEditMode] = useState<'profile' | 'space' | null>(null);
   const [checkingOta, setCheckingOta] = useState(false);
+  const [testingNotif, setTestingNotif] = useState(false);
 
   if (!activeSpace) return null;
 
@@ -130,6 +133,17 @@ export default function SpaceScreen() {
       showToast(result.message);
     } finally {
       setCheckingOta(false);
+    }
+  };
+
+  const handleTestNotifications = async () => {
+    if (testingNotif) return;
+    setTestingNotif(true);
+    try {
+      const res = await testPushNotification();
+      Alert.alert(res.title, res.message);
+    } finally {
+      setTestingNotif(false);
     }
   };
 
@@ -582,6 +596,28 @@ export default function SpaceScreen() {
               accessibilityLabel="Aktifkan pengingat streak harian"
             />
           </View>
+
+          <Pressable
+            onPress={() => {
+              void handleTestNotifications();
+            }}
+            disabled={testingNotif}
+            style={[styles.row, { borderBottomWidth: 1, borderBottomColor: colors.separator }]}
+          >
+            <View style={styles.rowTexts}>
+              <Text style={[styles.rowTitle, { color: colors.ink, fontFamily: fonts.semiBold }]}>
+                Tes &amp; Diagnostik Notifikasi
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.secondary, fontFamily: fonts.medium }]}>
+                Cek izin OS, token push FCM V1, &amp; kirim notifikasi uji coba
+              </Text>
+            </View>
+            {testingNotif ? (
+              <ActivityIndicator size="small" color={spaceTheme.accent} />
+            ) : (
+              <Bell size={15} color={spaceTheme.accent} />
+            )}
+          </Pressable>
 
           <Pressable onPress={() => setWidgetPreviewOpen(true)} style={styles.row}>
             <View style={styles.rowTexts}>

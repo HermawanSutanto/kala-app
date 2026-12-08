@@ -60,7 +60,7 @@ export async function scheduleDateReminderH1(params: {
     let target = parseIsoDate(effectiveIso);
     if (!target) return null;
 
-    // Schedule at 09:00 local time on H-1
+    // Schedule at 09:00 local time on H-1, with automatic H-0 09:00 fallback if H-1 already passed
     let triggerDate = new Date(
       target.getFullYear(),
       target.getMonth(),
@@ -69,23 +69,37 @@ export async function scheduleDateReminderH1(params: {
       0,
       0
     );
+    let isSameDayFallback = false;
 
-    if (triggerDate.getTime() <= Date.now() && params.recurring) {
-      effectiveIso = resolveNextOccurrenceIso(
-        params.dateIso,
-        true,
-        addDaysToIso(getTodayDateKey(), 2)
-      );
-      target = parseIsoDate(effectiveIso);
-      if (!target) return null;
-      triggerDate = new Date(
+    if (triggerDate.getTime() <= Date.now()) {
+      const h0Trigger = new Date(
         target.getFullYear(),
         target.getMonth(),
-        target.getDate() - 1,
+        target.getDate(),
         9,
         0,
         0
       );
+      if (h0Trigger.getTime() > Date.now()) {
+        triggerDate = h0Trigger;
+        isSameDayFallback = true;
+      } else if (params.recurring) {
+        effectiveIso = resolveNextOccurrenceIso(
+          params.dateIso,
+          true,
+          addDaysToIso(getTodayDateKey(), 2)
+        );
+        target = parseIsoDate(effectiveIso);
+        if (!target) return null;
+        triggerDate = new Date(
+          target.getFullYear(),
+          target.getMonth(),
+          target.getDate() - 1,
+          9,
+          0,
+          0
+        );
+      }
     }
 
     if (triggerDate.getTime() <= Date.now()) {
@@ -94,8 +108,10 @@ export async function scheduleDateReminderH1(params: {
 
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
-        title: `Besok: ${params.title}`,
-        body: `Pengingat H-1 dari Space ${params.spaceName}. Siapkan Daily PAP spesial!`,
+        title: isSameDayFallback ? `Hari ini: ${params.title}` : `Besok: ${params.title}`,
+        body: isSameDayFallback
+          ? `Pengingat dari Space ${params.spaceName}. Saatnya abadikan momen spesial!`
+          : `Pengingat H-1 dari Space ${params.spaceName}. Siapkan Daily PAP spesial!`,
         data: { dateId: params.dateId },
       },
       trigger: {
@@ -110,7 +126,9 @@ export async function scheduleDateReminderH1(params: {
   }
 }
 
-export async function cancelScheduledReminder(notificationId: string | null | undefined): Promise<void> {
+export async function cancelScheduledReminder(
+  notificationId: string | null | undefined
+): Promise<void> {
   if (!notificationId) return;
   try {
     await Notifications.cancelScheduledNotificationAsync(notificationId);
@@ -142,5 +160,35 @@ export async function scheduleDailyStreakReminder(
     });
   } catch {
     return null;
+  }
+}
+
+export async function sendImmediateLocalTestNotification(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  try {
+    const granted = await requestLocalNotificationPermission();
+    if (!granted) {
+      return {
+        ok: false,
+        error: 'Izin notifikasi Android belum diaktifkan di pengaturan HP.',
+      };
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Tes Notifikasi Lokal Kala',
+        body: 'Izin dan channel notifikasi perangkatmu sudah aktif!',
+        data: { kind: 'test_local' },
+      },
+      trigger: null,
+    });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
